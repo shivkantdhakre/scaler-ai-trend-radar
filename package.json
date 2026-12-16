@@ -1,0 +1,21 @@
+{
+  "name": "scaler-ai-trend-radar",
+  "version": "1.0.0",
+  "description": "Reusable RSS normalization, deduplication, editorial validation, cost calculation, and Slack Block Kit utilities plus workflow verification scripts for Scaler AI Trend Radar.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "validate:repo": "npm run build && node dist/scripts/validate-repo.js",
+    "check:sources": "npm run build && node dist/scripts/check-sources.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "typescript": "^5.8.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

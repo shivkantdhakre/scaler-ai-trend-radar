@@ -1,0 +1,133 @@
+{
+  "version": "1.0.0",
+  "timezone": "Asia/Kolkata",
+  "schedule": {
+    "hour": 8,
+    "minute": 30,
+    "cron": "30 8 * * *"
+  },
+  "collection": {
+    "freshness_window_hours": 48,
+    "dedup_lookback_days": 30,
+    "per_source_item_cap": 20,
+    "max_candidates_for_ai": 20,
+    "summary_max_chars": 800
+  },
+  "selection": {
+    "max_selected_stories": 3,
+    "min_selection_score": 70,
+    "strong_candidate_min_score": 80,
+    "default_max_per_source": 1,
+    "relax_source_diversity_when_fewer_sources": true,
+    "never_pad_below_threshold": true
+  },
+  "gemini": {
+    "model_id": "gemini-3.5-flash-lite",
+    "endpoint": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+    "temperature": 0.2,
+    "max_output_tokens": 8192,
+    "max_repair_attempts": 1,
+    "request_timeout_ms": 45000
+  },
+  "audience": [
+    "Working software engineers",
+    "AI engineers and ML engineers",
+    "Data scientists and data professionals",
+    "Developers building, deploying, or evaluating AI applications"
+  ],
+  "include_topics": [
+    "Model/API releases with meaningful technical changes",
+    "AI developer tools, SDKs, coding assistants, and agent frameworks",
+    "Open-source models, libraries, and inference tools",
+    "RAG, evaluation, vector databases, agents, inference, deployment, and observability",
+    "ML/AI infrastructure and performance optimisation",
+    "Research with practical engineering implications",
+    "AI security and reliability for builders"
+  ],
+  "exclude_topics": [
+    "Funding rounds and venture capital announcements without a distinct technical release",
+    "Acquisitions without a distinct technical release",
+    "Stock-market and financial commentary",
+    "Routine corporate announcements and executive appointments",
+    "Promotional webinars, courses, and events",
+    "Speculative predictions presented as facts",
+    "Repetitive opinion pieces with no new evidence",
+    "General technology news with no direct developer/data/AI relevance"
+  ],
+  "deterministic_exclusion_rules": {
+    "hard_exclude_patterns": [
+      {
+        "category": "funding_or_finance",
+        "patterns": [
+          "series [a-f]\\b",
+          "seed round",
+          "raises \\$[0-9]+",
+          "raised \\$[0-9]+",
+          "funding round",
+          "valuation of \\$",
+          "venture capital",
+          "led by .* ventures"
+        ],
+        "allow_technical_release_exception": true
+      },
+      {
+        "category": "acquisition_or_corporate",
+        "patterns": [
+          "\\bacquires\\b",
+          "\\bacquisition of\\b",
+          "to acquire\\b",
+          "merger agreement",
+          "appoints new ceo",
+          "names new cfo",
+          "board of directors"
+        ],
+        "allow_technical_release_exception": true
+      },
+      {
+        "category": "financial_market_news",
+        "patterns": [
+          "stock price",
+          "shares surge",
+          "shares tumble",
+          "quarterly earnings",
+          "q[1-4] earnings",
+          "wall street",
+          "market cap",
+          "ipo filing",
+          "nasdaq:",
+          "nyse:"
+        ],
+        "allow_technical_release_exception": false
+      },
+      {
+        "category": "promotional_event",
+        "patterns": [
+          "\\bwebinar\\b",
+          "register now",
+          "join our free workshop",
+          "early bird tickets",
+          "enroll in our course",
+          "sponsored post"
+        ],
+        "allow_technical_release_exception": false
+      }
+    ],
+    "technical_release_exception_terms": [
+      "open-source",
+      "open source",
+      "apache 2.0",
+      "mit license",
+      "api release",
+      "new sdk",
+      "cli tool",
+      "model weights",
+      "benchmark",
+      "inference engine",
+      "github.com/",
+      "pip install",
+      "npm install",
+      "release notes",
+      "v1.0"
+    ]
+  }
+}

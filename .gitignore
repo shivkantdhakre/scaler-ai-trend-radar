@@ -1,0 +1,31 @@
+# Environment and secrets (never commit real credentials)
+.env
+.env.*
+!.env.example
+*.secret
+*.key
+*.pem
+
+# n8n local data and exports with credentials
+n8n_data/
+credentials/
+
+# Node.js / TypeScript
+node_modules/
+services/slack-gateway/node_modules/
+services/slack-gateway/dist/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Logs and temporary files
+*.log
+npm-debug.log*
+tmp/
+*.tmp
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

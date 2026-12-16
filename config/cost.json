@@ -1,0 +1,29 @@
+{
+  "version": "1.0.0",
+  "model_id": "gemini-3.5-flash-lite",
+  "currency": "USD",
+  "active_tier": "global",
+  "rates_per_1m_tokens": {
+    "global": {
+      "input_usd": 0.30,
+      "output_usd": 2.50
+    },
+    "non_global": {
+      "input_usd": 0.33,
+      "output_usd": 2.75
+    }
+  },
+  "illustrative_estimate": {
+    "input_tokens_per_run": 20000,
+    "output_tokens_per_run": 3000,
+    "runs_per_month": 30,
+    "global_daily_cost_usd": 0.0135,
+    "global_monthly_cost_usd": 0.4050,
+    "non_global_monthly_cost_usd": 0.4455
+  },
+  "controls": {
+    "daily_cost_alert_threshold_usd": 0.25,
+    "monthly_api_budget_reference_inr": 500,
+    "recheck_pricing_and_taxes_note": "Rates reflect documented standard Gemini 3.5 Flash-Lite assumptions. Re-check current Google Cloud / Gemini API pricing, regional rates, exchange rates, and applicable taxes (e.g., GST) before production budgeting. Hosting, electricity, and third-party plan fees are separate from model API costs."
+  }
+}

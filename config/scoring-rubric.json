@@ -1,0 +1,79 @@
+{
+  "version": "1.0.0",
+  "total_max_score": 100,
+  "score_sum_tolerance": 0,
+  "criteria": [
+    {
+      "key": "audience_relevance",
+      "label": "Audience relevance",
+      "max_score": 30,
+      "description": "Direct relevance to working software engineers, AI/ML engineers, and data professionals."
+    },
+    {
+      "key": "practical_technical_usefulness",
+      "label": "Practical technical usefulness",
+      "max_score": 25,
+      "description": "Whether the story offers a usable tool, capability, method, release, benchmark, or actionable engineering insight."
+    },
+    {
+      "key": "novelty_significance",
+      "label": "Novelty and significance",
+      "max_score": 20,
+      "description": "Whether it represents a meaningful new development rather than a routine update or recycled commentary."
+    },
+    {
+      "key": "source_credibility",
+      "label": "Source credibility",
+      "max_score": 15,
+      "description": "Whether the source is primary, reputable, or clearly identified as independent technical commentary or research preprint."
+    },
+    {
+      "key": "freshness",
+      "label": "Freshness",
+      "max_score": 10,
+      "description": "Recency at run time based strictly on the supplied published_at timestamp."
+    }
+  ],
+  "thresholds": {
+    "strong_candidate_min": 80,
+    "eligible_candidate_min": 70,
+    "reject_below": 70
+  },
+  "freshness_bands": [
+    {
+      "label": "0_to_6_hours",
+      "min_hours_inclusive": 0,
+      "max_hours_inclusive": 6,
+      "points": 10,
+      "eligible": true
+    },
+    {
+      "label": "6_to_12_hours",
+      "min_hours_exclusive": 6,
+      "max_hours_inclusive": 12,
+      "points": 9,
+      "eligible": true
+    },
+    {
+      "label": "12_to_24_hours",
+      "min_hours_exclusive": 12,
+      "max_hours_inclusive": 24,
+      "points": 7,
+      "eligible": true
+    },
+    {
+      "label": "24_to_48_hours",
+      "min_hours_exclusive": 24,
+      "max_hours_inclusive": 48,
+      "points": 4,
+      "eligible": true
+    },
+    {
+      "label": "older_than_48_hours",
+      "min_hours_exclusive": 48,
+      "max_hours_inclusive": null,
+      "points": 0,
+      "eligible": false
+    }
+  ]
+}

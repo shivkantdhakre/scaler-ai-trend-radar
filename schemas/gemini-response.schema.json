@@ -1,0 +1,211 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scaler.com/schemas/trend-radar/gemini-response.schema.json",
+  "title": "GeminiEditorialEvaluationResponse",
+  "description": "Structured editorial evaluation and social draft response returned by Gemini 3.5 Flash-Lite for Scaler AI Trend Radar.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["evaluations", "selected_stories", "aggregate_summary"],
+  "properties": {
+    "evaluations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "story_id",
+          "decision",
+          "total_score",
+          "score_breakdown",
+          "topic_category",
+          "audience_relevance_reason",
+          "technical_significance",
+          "selection_reason",
+          "rejection_reason",
+          "evidence_limitations",
+          "published_at",
+          "event_date"
+        ],
+        "properties": {
+          "story_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "decision": {
+            "type": "string",
+            "enum": ["selected", "rejected"]
+          },
+          "total_score": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "score_breakdown": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "audience_relevance",
+              "practical_technical_usefulness",
+              "novelty_significance",
+              "source_credibility",
+              "freshness"
+            ],
+            "properties": {
+              "audience_relevance": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 30
+              },
+              "practical_technical_usefulness": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 25
+              },
+              "novelty_significance": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 20
+              },
+              "source_credibility": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 15
+              },
+              "freshness": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10
+              }
+            }
+          },
+          "topic_category": {
+            "type": "string",
+            "enum": [
+              "foundation_models",
+              "ai_developer_tools",
+              "open_source_ai",
+              "ai_engineering",
+              "ml_infrastructure",
+              "applied_research",
+              "ai_security_reliability",
+              "funding_or_finance",
+              "acquisition_or_corporate",
+              "financial_market_news",
+              "promotional_event",
+              "generic_opinion",
+              "off_topic",
+              "insufficient_evidence"
+            ]
+          },
+          "audience_relevance_reason": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 500
+          },
+          "technical_significance": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 500
+          },
+          "selection_reason": {
+            "type": ["string", "null"],
+            "maxLength": 500
+          },
+          "rejection_reason": {
+            "type": ["string", "null"],
+            "maxLength": 500
+          },
+          "evidence_limitations": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "event_date": {
+            "type": ["string", "null"]
+          }
+        }
+      }
+    },
+    "selected_stories": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "story_id",
+          "short_summary",
+          "why_scaler_should_post",
+          "linkedin_hook",
+          "instagram_caption",
+          "creative_idea",
+          "source_url"
+        ],
+        "properties": {
+          "story_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "short_summary": {
+            "type": "string",
+            "minLength": 20,
+            "maxLength": 700
+          },
+          "why_scaler_should_post": {
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 500
+          },
+          "linkedin_hook": {
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 450
+          },
+          "instagram_caption": {
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 600
+          },
+          "creative_idea": {
+            "type": "string",
+            "minLength": 15,
+            "maxLength": 450
+          },
+          "source_url": {
+            "type": "string",
+            "format": "uri"
+          }
+        }
+      }
+    },
+    "aggregate_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total_candidates", "selected_count", "rejected_count"],
+      "properties": {
+        "total_candidates": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "selected_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "rejected_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 20
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,69 @@
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.49.9
+    container_name: scaler-trend-radar-n8n
+    restart: unless-stopped
+    ports:
+      # Bind editor strictly to loopback so it is never exposed on public interfaces.
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    environment:
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?N8N_ENCRYPTION_KEY must be set in .env}
+      - N8N_HOST=${N8N_HOST:-localhost}
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=${N8N_PROTOCOL:-http}
+      - N8N_SECURE_COOKIE=${N8N_SECURE_COOKIE:-false}
+      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE:-Asia/Kolkata}
+      - TZ=${TZ:-Asia/Kolkata}
+      - N8N_PERSONALIZATION_ENABLED=false
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_RUNNERS_GRANT_TOKEN_TTL=120
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./config:/data/config:ro
+      - ./prompts:/data/prompts:ro
+      - ./workflows:/data/workflows:ro
+    networks:
+      - trend_radar_net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  slack-gateway:
+    build:
+      context: ./services/slack-gateway
+      dockerfile: Dockerfile
+    container_name: scaler-trend-radar-slack-gateway
+    restart: unless-stopped
+    ports:
+      # Expose gateway locally; during live Slack demos, tunnel ONLY this port via HTTPS.
+      - "127.0.0.1:${SLACK_GATEWAY_PORT:-3001}:3001"
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      - SLACK_SIGNING_SECRET=${SLACK_SIGNING_SECRET:?SLACK_SIGNING_SECRET must be set in .env}
+      - N8N_APPROVAL_WEBHOOK_URL=${N8N_APPROVAL_WEBHOOK_URL:-http://n8n:5678/webhook/slack-approval}
+      - GATEWAY_FORWARD_TIMEOUT_MS=${GATEWAY_FORWARD_TIMEOUT_MS:-15000}
+      - GATEWAY_MAX_RETRIES=${GATEWAY_MAX_RETRIES:-2}
+      - GATEWAY_RETRY_BASE_DELAY_MS=${GATEWAY_RETRY_BASE_DELAY_MS:-300}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+    depends_on:
+      n8n:
+        condition: service_started
+    networks:
+      - trend_radar_net
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  n8n_data:
+
+networks:
+  trend_radar_net:
+    driver: bridge

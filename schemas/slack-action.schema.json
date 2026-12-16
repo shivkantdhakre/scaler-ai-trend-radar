@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scaler.com/schemas/trend-radar/slack-action.schema.json",
+  "title": "ValidatedSlackActionForwardPayload",
+  "description": "Validated action payload forwarded by services/slack-gateway to n8n Workflow B (Slack Approval Handler).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "request_id",
+    "action_id",
+    "decision",
+    "story_id",
+    "run_id",
+    "reviewer",
+    "channel_id",
+    "message_ts",
+    "action_ts",
+    "received_at"
+  ],
+  "properties": {
+    "request_id": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 128
+    },
+    "action_id": {
+      "type": "string",
+      "enum": ["trend_radar_approve", "trend_radar_reject"]
+    },
+    "decision": {
+      "type": "string",
+      "enum": ["approved", "rejected"]
+    },
+    "story_id": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._-]+$"
+    },
+    "reviewer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "username": {
+          "type": ["string", "null"],
+          "maxLength": 128
+        },
+        "name": {
+          "type": ["string", "null"],
+          "maxLength": 128
+        }
+      }
+    },
+    "channel_id": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 64
+    },
+    "message_ts": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$"
+    },
+    "action_ts": {
+      "type": ["string", "null"]
+    },
+    "received_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}
