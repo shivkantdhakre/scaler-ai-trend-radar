@@ -635,21 +635,34 @@ const promptCandidates = shortlisted.map((c) => ({
   content_excerpt: c.content_excerpt,
 }));
 
-const geminiRequestBody = shortlisted.length > 0 ? {
-  system_instruction: { parts: [{ text: cfg.system_prompt }] },
-  contents: [{
-    role: 'user',
-    parts: [{
-      text: 'Evaluate the following ' + promptCandidates.length + ' candidate stories for Scaler AI Trend Radar (run_id=' + cfg.run_id + ', run_started_at=' + cfg.run_started_at + '). Return strict JSON matching the schema.\\n\\n' + JSON.stringify({ candidates: promptCandidates }),
-    }],
-  }],
-  generationConfig: {
+const makeGeminiPayload = (maxOutTokens, useMinimalThinking) => {
+  if (shortlisted.length === 0) return null;
+  const generationConfig = {
     temperature: cfg.policy.gemini.temperature,
-    maxOutputTokens: cfg.policy.gemini.max_output_tokens,
+    maxOutputTokens: maxOutTokens,
     responseMimeType: 'application/json',
     responseSchema: cfg.gemini_response_schema,
-  },
-} : null;
+  };
+  if (useMinimalThinking) {
+    generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+  }
+  return {
+    system_instruction: { parts: [{ text: cfg.system_prompt }] },
+    contents: [{
+      role: 'user',
+      parts: [{
+        text: 'Evaluate the following ' + promptCandidates.length + ' candidate stories for Scaler AI Trend Radar (run_id=' + cfg.run_id + ', run_started_at=' + cfg.run_started_at + '). Return strict JSON matching the schema.\\n\\n' + JSON.stringify({ candidates: promptCandidates }),
+      }],
+    }],
+    generationConfig,
+  };
+};
+
+const geminiRequestBody = makeGeminiPayload(cfg.policy.gemini.max_output_tokens, false);
+const fallbackGeminiRequestBody = makeGeminiPayload(
+  Math.max(cfg.policy.gemini.max_output_tokens || 8192, 16384),
+  true
+);
 
 return [{
   json: {
@@ -662,20 +675,61 @@ return [{
     has_candidates: shortlisted.length > 0,
     shortlisted_candidates: shortlisted,
     gemini_request_body: geminiRequestBody,
+    fallback_gemini_request_body: fallbackGeminiRequestBody,
   },
 }];
 `.trim();
 
 function buildGeminiValidatorJs(isRepairAttempt: boolean): string {
-  const prevTokensCode = isRepairAttempt
-    ? `const prev = $('Validate Gemini Response').first().json;\nconst priorIn = prev.input_tokens || 0;\nconst priorOut = prev.output_tokens || 0;`
-    : `const priorIn = 0;\nconst priorOut = 0;`;
+  const modelResolveCode = isRepairAttempt
+    ? `const prev = $('Validate Gemini Response').first().json;
+const priorIn = prev.input_tokens || 0;
+const priorOut = prev.output_tokens || 0;
+const resolvedModelId = prev.model_id || cfg.policy.gemini.model_id;
+const resolvedModelEndpoint = prev.model_endpoint || cfg.policy.gemini.endpoint;
+const usedFallbackModel = Boolean(prev.used_fallback_model);`
+    : `const priorIn = 0;
+const priorOut = 0;
+const fallbacks = Array.isArray(cfg.policy.gemini.fallback_models) ? cfg.policy.gemini.fallback_models : [];
+const candidateModels = [
+  {
+    nodeName: 'Call Fallback Gemini 3.8 Flash',
+    model_id: (fallbacks[1] && fallbacks[1].model_id) || 'gemini-3.8-flash',
+    endpoint: (fallbacks[1] && fallbacks[1].endpoint) || 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+    isFallback: true,
+  },
+  {
+    nodeName: 'Call Fallback Gemini 3.1 Flash-Lite',
+    model_id: (fallbacks[0] && fallbacks[0].model_id) || 'gemini-3.1-flash-lite',
+    endpoint: (fallbacks[0] && fallbacks[0].endpoint) || 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent',
+    isFallback: true,
+  },
+  {
+    nodeName: 'Call Gemini 3.5 Flash-Lite',
+    model_id: cfg.policy.gemini.model_id,
+    endpoint: cfg.policy.gemini.endpoint,
+    isFallback: false,
+  },
+];
+let resolved = candidateModels[2];
+for (const cm of candidateModels) {
+  try {
+    const nodeJson = $(cm.nodeName).first().json;
+    if (nodeJson && Array.isArray(nodeJson.candidates) && !nodeJson.error) {
+      resolved = cm;
+      break;
+    }
+  } catch {}
+}
+const resolvedModelId = resolved.model_id;
+const resolvedModelEndpoint = resolved.endpoint;
+const usedFallbackModel = resolved.isFallback;`;
 
   return `
 const cfg = $('Initialize Run Context').first().json;
 const shortlist = $('Cross-Run Dedup & Shortlist Top 20').first().json;
 const submitted = shortlist.shortlisted_candidates || [];
-${prevTokensCode}
+${modelResolveCode}
 const resp = $input.first().json || {};
 const usage = resp.usageMetadata || {};
 const inTokens = priorIn + (Number(usage.promptTokenCount) || 0);
@@ -785,6 +839,17 @@ if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
 }
 
 const valid = errors.length === 0;
+const repairGenConfig = {
+  temperature: 0.1,
+  maxOutputTokens: usedFallbackModel
+    ? Math.max(cfg.policy.gemini.max_output_tokens || 8192, 16384)
+    : cfg.policy.gemini.max_output_tokens,
+  responseMimeType: 'application/json',
+  responseSchema: cfg.gemini_response_schema,
+};
+if (usedFallbackModel) {
+  repairGenConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+}
 const repairRequestBody = !valid ? {
   system_instruction: { parts: [{ text: cfg.system_prompt }] },
   contents: [{
@@ -793,12 +858,7 @@ const repairRequestBody = !valid ? {
       text: 'Your previous JSON response failed schema/editorial validation with these errors: ' + errors.join('; ') + '. Repair the JSON so it strictly matches the submitted candidate story_ids, integer score sums, and all required fields. Return JSON only.\\n\\nSubmitted candidates:\\n' + JSON.stringify(submitted.map((c) => ({ story_id: c.story_id, source_id: c.source_id, source_url: c.canonical_url, title: c.title, published_at: c.published_at, age_hours: c.age_hours, freshness_points_hint: c.freshness_points_hint, summary: c.summary }))) + '\\n\\nInvalid response to repair:\\n' + String(rawText).slice(0, 16000),
     }],
   }],
-  generationConfig: {
-    temperature: 0.1,
-    maxOutputTokens: cfg.policy.gemini.max_output_tokens,
-    responseMimeType: 'application/json',
-    responseSchema: cfg.gemini_response_schema,
-  },
+  generationConfig: repairGenConfig,
 } : null;
 
 return [{
@@ -806,6 +866,9 @@ return [{
     valid,
     validation_errors: errors,
     parsed,
+    model_id: resolvedModelId,
+    model_endpoint: resolvedModelEndpoint,
+    used_fallback_model: usedFallbackModel,
     input_tokens: inTokens,
     output_tokens: outTokens,
     repair_request_body: repairRequestBody,
@@ -1008,13 +1071,20 @@ return $input.all().map((item, idx) => {
 });
 `.trim();
 
+  const resolveModelRateJs = (modelExpr: string) => `
+const activeModelId = ${modelExpr} || cfg.cost_config.model_id;
+const tier = cfg.cost_config.active_tier || 'global';
+const modelRateMap = cfg.cost_config.model_rates_per_1m_tokens || {};
+const rates = (modelRateMap[activeModelId] && modelRateMap[activeModelId][tier]) || cfg.cost_config.rates_per_1m_tokens[tier];
+`.trim();
+
   const buildFinalRunLogJs = `
 const cfg = $('Initialize Run Context').first().json;
 const shortlist = $('Cross-Run Dedup & Shortlist Top 20').first().json;
 const evalState = $('Converge Valid Evaluation').first().json;
 const parsed = evalState.parsed || {};
 const agg = parsed.aggregate_summary || {};
-const rates = cfg.cost_config.rates_per_1m_tokens[cfg.cost_config.active_tier || 'global'];
+${resolveModelRateJs('evalState.model_id')}
 
 const inTok = Number(evalState.input_tokens || 0);
 const outTok = Number(evalState.output_tokens || 0);
@@ -1054,7 +1124,7 @@ return [{
     rejected_count: Number(agg.rejected_count || 0),
     rss_sources_ok: (shortlist.rss_sources_ok || []).join(', '),
     rss_sources_failed: (shortlist.rss_sources_failed || []).join('; '),
-    model_id: cfg.cost_config.model_id,
+    model_id: activeModelId,
     input_tokens: inTok,
     output_tokens: outTok,
     estimated_cost_usd: costUsd,
@@ -1120,7 +1190,7 @@ const errText =
 const rawErr = errText;
 const sanitizedErr = String(rawErr).replace(/(AIza[0-9A-Za-z_-]{20,}|xoxb-[0-9A-Za-z-]+|ya29\\.[0-9A-Za-z_-]+)/g, '[REDACTED]').slice(0, 300);
 
-const rates = cfg.cost_config.rates_per_1m_tokens[cfg.cost_config.active_tier || 'global'];
+${resolveModelRateJs('valState.model_id')}
 const inTok = Number(valState.input_tokens || 0);
 const outTok = Number(valState.output_tokens || 0);
 const costUsd = Number(((inTok / 1000000) * rates.input_usd + (outTok / 1000000) * rates.output_usd).toFixed(6));
@@ -1139,7 +1209,7 @@ return [{
     rejected_count: 0,
     rss_sources_ok: ((shortlist.rss_sources_ok || rssState.rss_sources_ok) || []).join(', '),
     rss_sources_failed: ((shortlist.rss_sources_failed || rssState.rss_sources_failed) || []).join('; '),
-    model_id: cfg.cost_config.model_id,
+    model_id: activeModelId,
     input_tokens: inTok,
     output_tokens: outTok,
     estimated_cost_usd: costUsd,
@@ -1164,6 +1234,46 @@ return [{
     },
     looseTypeValidation: false,
     options: {},
+  });
+
+  const transientGeminiErrorExpr =
+    "={{ /\\b(429|502|503|504)\\b|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|ETIMEDOUT|ECONNRESET|timeout/i.test(String(($json.error && (($json.error.status || $json.error.statusCode || '') + ' ' + ($json.error.code || '') + ' ' + ($json.error.message || ''))) || $json.message || '')) }}";
+
+  const geminiHttpNode = (opts: {
+    id: string;
+    name: string;
+    position: [number, number];
+    urlExpr: string;
+    jsonBodyExpr: string;
+    maxTries: number;
+    waitBetweenTries: number;
+  }) => ({
+    id: opts.id,
+    name: opts.name,
+    type: "n8n-nodes-base.httpRequest",
+    typeVersion: 4.5,
+    position: opts.position,
+    onError: "continueErrorOutput",
+    retryOnFail: true,
+    maxTries: opts.maxTries,
+    waitBetweenTries: opts.waitBetweenTries,
+    parameters: {
+      method: "POST",
+      url: opts.urlExpr,
+      authentication: "genericCredentialType",
+      genericAuthType: "httpHeaderAuth",
+      sendHeaders: true,
+      specifyHeaders: "keypair",
+      headerParameters: { parameters: [{ name: "Content-Type", value: "application/json" }] },
+      sendBody: true,
+      contentType: "json",
+      specifyBody: "json",
+      jsonBody: opts.jsonBodyExpr,
+      options: { timeout: 45000 },
+    },
+    credentials: {
+      httpHeaderAuth: { id: "CONFIGURE_GEMINI_HEADER_AUTH", name: "Gemini API Key (x-goog-api-key)" },
+    },
   });
 
   const sheetsAppendNode = (id: string, name: string, sheetName: string, pos: [number, number], hasErrorOutput = false) => ({
@@ -1231,7 +1341,7 @@ return [{
       position: [1980, -340],
       parameters: {
         content:
-          "### Validation & Cost Guardrails\nMax 20 candidates per Gemini call, 1 bounded repair attempt, never posts malformed drafts to Slack, and logs real token usage to `Run_Log`.",
+          "### Validation & Cost Guardrails\nMax 20 candidates per Gemini call, automatic 503/429 model fallback, 1 bounded repair attempt, never posts malformed drafts to Slack, and logs real token usage to `Run_Log`.",
         width: 440,
         height: 140,
         color: 3,
@@ -1350,34 +1460,53 @@ return [{
       parameters: { mode: "runOnceForAllItems", language: "javaScript", jsCode: buildEmptyRunLogJs },
     },
     sheetsAppendNode("append_empty_run_log", "Append No-Candidates Run_Log", "Run_Log", [2760, 260]),
-    {
+    geminiHttpNode({
       id: "call_gemini",
       name: "Call Gemini 3.5 Flash-Lite",
-      type: "n8n-nodes-base.httpRequest",
-      typeVersion: 4.5,
       position: [2520, -60],
-      onError: "continueErrorOutput",
-      retryOnFail: true,
-      maxTries: 3,
+      urlExpr: "={{ $('Initialize Run Context').first().json.policy.gemini.endpoint }}",
+      jsonBodyExpr: "={{ $('Cross-Run Dedup & Shortlist Top 20').first().json.gemini_request_body }}",
+      maxTries: 2,
       waitBetweenTries: 5000,
-      parameters: {
-        method: "POST",
-        url: "={{ $('Initialize Run Context').first().json.policy.gemini.endpoint }}",
-        authentication: "genericCredentialType",
-        genericAuthType: "httpHeaderAuth",
-        sendHeaders: true,
-        specifyHeaders: "keypair",
-        headerParameters: { parameters: [{ name: "Content-Type", value: "application/json" }] },
-        sendBody: true,
-        contentType: "json",
-        specifyBody: "json",
-        jsonBody: "={{ $('Cross-Run Dedup & Shortlist Top 20').first().json.gemini_request_body }}",
-        options: { timeout: 45000 },
-      },
-      credentials: {
-        httpHeaderAuth: { id: "CONFIGURE_GEMINI_HEADER_AUTH", name: "Gemini API Key (x-goog-api-key)" },
-      },
+    }),
+    {
+      id: "if_primary_transient",
+      name: "IF Primary Transient Error?",
+      type: "n8n-nodes-base.if",
+      typeVersion: 2.3,
+      position: [2760, 120],
+      parameters: ifBool("cond_primary_transient", transientGeminiErrorExpr),
     },
+    geminiHttpNode({
+      id: "call_gemini_fallback_1",
+      name: "Call Fallback Gemini 3.1 Flash-Lite",
+      position: [3000, 240],
+      urlExpr:
+        "={{ ($('Initialize Run Context').first().json.policy.gemini.fallback_models && $('Initialize Run Context').first().json.policy.gemini.fallback_models[0] && $('Initialize Run Context').first().json.policy.gemini.fallback_models[0].endpoint) || 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent' }}",
+      jsonBodyExpr:
+        "={{ $('Cross-Run Dedup & Shortlist Top 20').first().json.fallback_gemini_request_body || $('Cross-Run Dedup & Shortlist Top 20').first().json.gemini_request_body }}",
+      maxTries: 2,
+      waitBetweenTries: 3000,
+    }),
+    {
+      id: "if_fallback_1_transient",
+      name: "IF Fallback 1 Transient Error?",
+      type: "n8n-nodes-base.if",
+      typeVersion: 2.3,
+      position: [3240, 320],
+      parameters: ifBool("cond_fallback_1_transient", transientGeminiErrorExpr),
+    },
+    geminiHttpNode({
+      id: "call_gemini_fallback_2",
+      name: "Call Fallback Gemini 3.8 Flash",
+      position: [3480, 320],
+      urlExpr:
+        "={{ ($('Initialize Run Context').first().json.policy.gemini.fallback_models && $('Initialize Run Context').first().json.policy.gemini.fallback_models[1] && $('Initialize Run Context').first().json.policy.gemini.fallback_models[1].endpoint) || 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent' }}",
+      jsonBodyExpr:
+        "={{ $('Cross-Run Dedup & Shortlist Top 20').first().json.fallback_gemini_request_body || $('Cross-Run Dedup & Shortlist Top 20').first().json.gemini_request_body }}",
+      maxTries: 2,
+      waitBetweenTries: 3000,
+    }),
     {
       id: "validate_gemini",
       name: "Validate Gemini Response",
@@ -1394,34 +1523,16 @@ return [{
       position: [3000, -140],
       parameters: ifBool("cond_gemini_valid", "={{ $json.valid }}"),
     },
-    {
+    geminiHttpNode({
       id: "repair_gemini",
       name: "Repair Gemini Response",
-      type: "n8n-nodes-base.httpRequest",
-      typeVersion: 4.5,
       position: [3240, 80],
-      onError: "continueErrorOutput",
-      retryOnFail: true,
+      urlExpr:
+        "={{ $('Validate Gemini Response').first().json.model_endpoint || $('Initialize Run Context').first().json.policy.gemini.endpoint }}",
+      jsonBodyExpr: "={{ $('Validate Gemini Response').first().json.repair_request_body }}",
       maxTries: 2,
       waitBetweenTries: 3000,
-      parameters: {
-        method: "POST",
-        url: "={{ $('Initialize Run Context').first().json.policy.gemini.endpoint }}",
-        authentication: "genericCredentialType",
-        genericAuthType: "httpHeaderAuth",
-        sendHeaders: true,
-        specifyHeaders: "keypair",
-        headerParameters: { parameters: [{ name: "Content-Type", value: "application/json" }] },
-        sendBody: true,
-        contentType: "json",
-        specifyBody: "json",
-        jsonBody: "={{ $('Validate Gemini Response').first().json.repair_request_body }}",
-        options: { timeout: 45000 },
-      },
-      credentials: {
-        httpHeaderAuth: { id: "CONFIGURE_GEMINI_HEADER_AUTH", name: "Gemini API Key (x-goog-api-key)" },
-      },
-    },
+    }),
     {
       id: "validate_repaired",
       name: "Validate Repaired Response",
@@ -1568,11 +1679,11 @@ return [{
       name: "Build Error Run_Log",
       type: "n8n-nodes-base.code",
       typeVersion: 2,
-      position: [3960, 420],
+      position: [3960, 520],
       executeOnce: true,
       parameters: { mode: "runOnceForAllItems", language: "javaScript", jsCode: buildErrorRunLogJs },
     },
-    sheetsAppendNode("append_error_run_log", "Append Error Run_Log", "Run_Log", [4200, 420]),
+    sheetsAppendNode("append_error_run_log", "Append Error Run_Log", "Run_Log", [4200, 520]),
   ];
 
   const conn = (node: string, index = 0) => ({ node, type: "main", index });
@@ -1594,6 +1705,18 @@ return [{
     },
     "Format No-Candidates Run_Log": { main: [[conn("Append No-Candidates Run_Log")]] },
     "Call Gemini 3.5 Flash-Lite": {
+      main: [[conn("Validate Gemini Response")], [conn("IF Primary Transient Error?")]],
+    },
+    "IF Primary Transient Error?": {
+      main: [[conn("Call Fallback Gemini 3.1 Flash-Lite")], [conn("Build Error Run_Log")]],
+    },
+    "Call Fallback Gemini 3.1 Flash-Lite": {
+      main: [[conn("Validate Gemini Response")], [conn("IF Fallback 1 Transient Error?")]],
+    },
+    "IF Fallback 1 Transient Error?": {
+      main: [[conn("Call Fallback Gemini 3.8 Flash")], [conn("Build Error Run_Log")]],
+    },
+    "Call Fallback Gemini 3.8 Flash": {
       main: [[conn("Validate Gemini Response")], [conn("Build Error Run_Log")]],
     },
     "Validate Gemini Response": { main: [[conn("IF Gemini Valid?")]] },

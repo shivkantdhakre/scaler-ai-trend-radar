@@ -24,6 +24,16 @@
   "gemini": {
     "model_id": "gemini-3.5-flash-lite",
     "endpoint": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+    "fallback_models": [
+      {
+        "model_id": "gemini-3.1-flash-lite",
+        "endpoint": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent"
+      },
+      {
+        "model_id": "gemini-3.8-flash",
+        "endpoint": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
+      }
+    ],
     "temperature": 0.2,
     "max_output_tokens": 8192,
     "max_repair_attempts": 1,

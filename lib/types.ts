@@ -39,6 +39,10 @@ export interface EditorialPolicy {
   gemini: {
     model_id: string;
     endpoint: string;
+    fallback_models?: Array<{
+      model_id: string;
+      endpoint: string;
+    }>;
     temperature: number;
     max_output_tokens: number;
     max_repair_attempts: number;
@@ -88,6 +92,13 @@ export interface CostConfig {
     global: { input_usd: number; output_usd: number };
     non_global: { input_usd: number; output_usd: number };
   };
+  model_rates_per_1m_tokens?: Record<
+    string,
+    {
+      global: { input_usd: number; output_usd: number };
+      non_global: { input_usd: number; output_usd: number };
+    }
+  >;
   controls: {
     daily_cost_alert_threshold_usd: number;
     monthly_api_budget_reference_inr: number;

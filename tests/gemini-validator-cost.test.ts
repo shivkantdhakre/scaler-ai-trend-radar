@@ -208,5 +208,15 @@ describe("Gemini response validation, cost calculation, and Slack Block Kit buil
     );
     // 4820/1e6 * 0.30 + 1410/1e6 * 2.50 = 0.001446 + 0.003525 = 0.004971
     assert.equal(fixtureCost.estimated_cost_usd, 0.004971);
+
+    const fallbackLiteCost = calculateGeminiCost(4820, 1410, costConfig, "gemini-3.1-flash-lite");
+    // 4820/1e6 * 0.25 + 1410/1e6 * 1.50 = 0.001205 + 0.002115 = 0.00332
+    assert.equal(fallbackLiteCost.model_id, "gemini-3.1-flash-lite");
+    assert.equal(fallbackLiteCost.estimated_cost_usd, 0.00332);
+
+    const fallbackFlashCost = calculateGeminiCost(4820, 1410, costConfig, "gemini-3.8-flash");
+    // 4820/1e6 * 0.75 + 1410/1e6 * 3.75 = 0.0089024999... -> 0.008902
+    assert.equal(fallbackFlashCost.model_id, "gemini-3.8-flash");
+    assert.equal(fallbackFlashCost.estimated_cost_usd, 0.008902);
   });
 });

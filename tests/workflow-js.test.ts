@@ -308,6 +308,31 @@ describe("n8n workflow embedded JavaScript execution against fixtures", () => {
     assert.equal((partialNorm[0].json.rss_sources_failed as string[]).length, 1);
     assert.equal((partialNorm[0].json.rss_sources_failed as string[])[0], "nvidia_blog: Status code 500");
     assert.equal((partialNorm[0].json.rss_sources_ok as string[]).length, 6);
+
+    // Verify fallback model resolution + per-model Run_Log costing when primary returns 503
+    const fallbackOutputs: Record<string, Array<{ json: Record<string, unknown> }>> = {
+      ...outputs,
+      "Call Gemini 3.5 Flash-Lite": [{ json: { error: { status: 503, message: "UNAVAILABLE" } } }],
+      "Call Fallback Gemini 3.1 Flash-Lite": mockGeminiApiResponse,
+    };
+    fallbackOutputs["Validate Gemini Response"] = runCodeNode(
+      dailyWorkflow,
+      "Validate Gemini Response",
+      mockGeminiApiResponse,
+      fallbackOutputs
+    );
+    assert.equal(fallbackOutputs["Validate Gemini Response"][0].json.valid, true);
+    assert.equal(fallbackOutputs["Validate Gemini Response"][0].json.model_id, "gemini-3.1-flash-lite");
+    assert.equal(fallbackOutputs["Validate Gemini Response"][0].json.used_fallback_model, true);
+    fallbackOutputs["Converge Valid Evaluation"] = fallbackOutputs["Validate Gemini Response"];
+    const fallbackRunLog = runCodeNode(
+      dailyWorkflow,
+      "Build Final Run_Log",
+      outputs["Converge Slack Outcomes"],
+      fallbackOutputs
+    );
+    assert.equal(fallbackRunLog[0].json.model_id, "gemini-3.1-flash-lite");
+    assert.equal(fallbackRunLog[0].json.estimated_cost_usd, 0.00332);
   });
 
   it("executes Workflow B Code nodes cleanly for approve, reject, and idempotent updates", () => {

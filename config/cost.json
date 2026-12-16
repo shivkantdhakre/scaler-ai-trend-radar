@@ -13,6 +13,20 @@
       "output_usd": 2.75
     }
   },
+  "model_rates_per_1m_tokens": {
+    "gemini-3.5-flash-lite": {
+      "global": { "input_usd": 0.30, "output_usd": 2.50 },
+      "non_global": { "input_usd": 0.33, "output_usd": 2.75 }
+    },
+    "gemini-3.1-flash-lite": {
+      "global": { "input_usd": 0.25, "output_usd": 1.50 },
+      "non_global": { "input_usd": 0.275, "output_usd": 1.65 }
+    },
+    "gemini-3.8-flash": {
+      "global": { "input_usd": 0.75, "output_usd": 3.75 },
+      "non_global": { "input_usd": 0.825, "output_usd": 4.125 }
+    }
+  },
   "illustrative_estimate": {
     "input_tokens_per_run": 20000,
     "output_tokens_per_run": 3000,
