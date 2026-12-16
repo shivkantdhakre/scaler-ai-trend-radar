@@ -1,0 +1,146 @@
+{
+  "fixture_note": "Valid Gemini structured evaluation fixture matching the 5 kept candidates from sample-10-stories.json (cases 1, 2, 3, 9, 10 after pre-filtering and deduplication).",
+  "usageMetadata": {
+    "promptTokenCount": 4820,
+    "candidatesTokenCount": 1410,
+    "totalTokenCount": 6230
+  },
+  "response": {
+    "evaluations": [
+      {
+        "story_id": "REPLACE_WITH_CASE_1_ID",
+        "decision": "selected",
+        "total_score": 91,
+        "score_breakdown": {
+          "audience_relevance": 28,
+          "practical_technical_usefulness": 23,
+          "novelty_significance": 17,
+          "source_credibility": 13,
+          "freshness": 10
+        },
+        "topic_category": "ai_developer_tools",
+        "audience_relevance_reason": "Directly helps backend and AI engineers enforce reliable JSON schemas on nested tool calls.",
+        "technical_significance": "Adds deterministic schema enforcement across nested tool invocations in the Responses API with Python and TypeScript SDK support.",
+        "selection_reason": "High practical value for engineers building production tool-calling workflows, published within 3 hours from a primary source.",
+        "rejection_reason": null,
+        "evidence_limitations": "RSS excerpt only; full latency benchmarks and edge-case schema limits were not provided in the feed.",
+        "published_at": "2026-12-16T00:30:00.000Z",
+        "event_date": "2026-12-16"
+      },
+      {
+        "story_id": "REPLACE_WITH_CASE_2_ID",
+        "decision": "selected",
+        "total_score": 88,
+        "score_breakdown": {
+          "audience_relevance": 27,
+          "practical_technical_usefulness": 23,
+          "novelty_significance": 16,
+          "source_credibility": 13,
+          "freshness": 9
+        },
+        "topic_category": "open_source_ai",
+        "audience_relevance_reason": "Directly relevant to AI/ML engineers evaluating RAG and agent tool accuracy locally.",
+        "technical_significance": "Apache 2.0 evaluation harness supporting reproducible latency, grounding, and tool-accuracy tests against vLLM and TGI.",
+        "selection_reason": "Open-source evaluation tooling solves a recurring production bottleneck for engineering teams.",
+        "rejection_reason": null,
+        "evidence_limitations": "Feed summary only; supported dataset formats and benchmark defaults are not detailed in the excerpt.",
+        "published_at": "2026-12-15T21:00:00.000Z",
+        "event_date": null
+      },
+      {
+        "story_id": "REPLACE_WITH_CASE_3_ID",
+        "decision": "selected",
+        "total_score": 80,
+        "score_breakdown": {
+          "audience_relevance": 24,
+          "practical_technical_usefulness": 20,
+          "novelty_significance": 16,
+          "source_credibility": 11,
+          "freshness": 9
+        },
+        "topic_category": "applied_research",
+        "audience_relevance_reason": "Useful for ML engineers working on long-context inference memory bottlenecks on single-GPU setups.",
+        "technical_significance": "Research preprint presenting a training-free KV cache pruning method evaluated on 128k-token contexts with Llama-3-8B.",
+        "selection_reason": "Concrete inference-memory technique with clear engineering relevance, from a distinct research source.",
+        "rejection_reason": null,
+        "evidence_limitations": "arXiv preprint (not peer-reviewed); feed excerpt reports results only on Llama-3-8B without hardware throughput numbers.",
+        "published_at": "2026-12-15T15:00:00.000Z",
+        "event_date": null
+      },
+      {
+        "story_id": "REPLACE_WITH_CASE_10_ID",
+        "decision": "rejected",
+        "total_score": 77,
+        "score_breakdown": {
+          "audience_relevance": 24,
+          "practical_technical_usefulness": 20,
+          "novelty_significance": 14,
+          "source_credibility": 12,
+          "freshness": 7
+        },
+        "topic_category": "ai_engineering",
+        "audience_relevance_reason": "Relevant to engineers operating hybrid RAG search pipelines in OpenSearch.",
+        "technical_significance": "Explains memory-mapped HNSW indexing and query tuning for hybrid search.",
+        "selection_reason": null,
+        "rejection_reason": "Eligible score (77/100), but outranked by the top three selections across distinct primary, open-source, and research sources.",
+        "evidence_limitations": "RSS summary only; full cluster sizing details reside in the linked article.",
+        "published_at": "2026-12-15T06:00:00.000Z",
+        "event_date": null
+      },
+      {
+        "story_id": "REPLACE_WITH_CASE_9_ID",
+        "decision": "rejected",
+        "total_score": 41,
+        "score_breakdown": {
+          "audience_relevance": 12,
+          "practical_technical_usefulness": 5,
+          "novelty_significance": 6,
+          "source_credibility": 9,
+          "freshness": 9
+        },
+        "topic_category": "generic_opinion",
+        "audience_relevance_reason": "Broad commentary aimed at engineering culture without actionable practices.",
+        "technical_significance": "No new tools, benchmarks, code, or empirical evidence supplied.",
+        "selection_reason": null,
+        "rejection_reason": "Generic opinion essay without new technical evidence or practical developer takeaways (score 41 < 70).",
+        "evidence_limitations": "insufficient_evidence: opinion piece with no concrete technical artifacts in the feed item.",
+        "published_at": "2026-12-15T14:00:00.000Z",
+        "event_date": null
+      }
+    ],
+    "selected_stories": [
+      {
+        "story_id": "REPLACE_WITH_CASE_1_ID",
+        "short_summary": "OpenAI introduced Structured Outputs v2 in the Responses API on December 16, 2026, adding strict JSON Schema enforcement for nested tool calls. SDK support is included in updated Python and TypeScript releases.",
+        "why_scaler_should_post": "Production AI engineers routinely write brittle retry and regex repair layers around nested tool calls; schema enforcement directly in the API simplifies tool-calling reliability.",
+        "linkedin_hook": "Nested tool calls are often where structured LLM pipelines break in production. OpenAI's Structured Outputs v2 adds strict JSON Schema validation across nested tool calls in the Responses API with Python and TypeScript SDK support.",
+        "instagram_caption": "Structured Outputs v2 brings strict JSON Schema validation to nested tool calls in the Responses API, alongside updated Python and TypeScript SDKs. A practical upgrade if you are tired of writing defensive JSON repair code. #AIEngineering #SoftwareEngineering #LLM",
+        "creative_idea": "Two-panel engineering diagram comparing an ad-hoc JSON repair retry loop on the left with direct schema-validated nested tool calls on the right.",
+        "source_url": "https://openai.com/index/structured-outputs-v2"
+      },
+      {
+        "story_id": "REPLACE_WITH_CASE_2_ID",
+        "short_summary": "Hugging Face released smol-eval under the Apache 2.0 license to help ML engineers run reproducible evaluation suites for RAG and tool-using agents. It targets local execution against vLLM and TGI serving endpoints.",
+        "why_scaler_should_post": "Teams shipping RAG and agents need lightweight, repeatable eval checks for grounding, latency, and tool accuracy rather than manual spot checks.",
+        "linkedin_hook": "Shipping an agent without reproducible evals turns every prompt edit into guesswork. Hugging Face's open-source smol-eval (Apache 2.0) runs local latency, grounding, and tool-accuracy checks against vLLM and TGI.",
+        "instagram_caption": "Meet smol-eval: an Apache 2.0 evaluation harness from Hugging Face for testing RAG grounding, latency, and tool accuracy against vLLM and TGI endpoints. Useful baseline tooling for ML teams. #MLOps #OpenSourceAI #RAG",
+        "creative_idea": "Three-column visual card showing the three evaluation tracks (Latency, Grounding, Tool Accuracy) feeding into a CI pass/fail gate.",
+        "source_url": "https://huggingface.co/blog/smol-eval"
+      },
+      {
+        "story_id": "REPLACE_WITH_CASE_3_ID",
+        "short_summary": "An arXiv cs.AI preprint introduces KV-Prune, a training-free heuristic for layer-adaptive KV cache compression on 128k-token contexts. The authors report reduced single-GPU memory footprints on Llama-3-8B evaluations.",
+        "why_scaler_should_post": "Memory limits from growing KV caches remain a primary constraint when deploying long-context models on modest GPU hardware.",
+        "linkedin_hook": "Long-context inference quickly hits GPU memory walls as the KV cache grows. A new arXiv preprint, KV-Prune, explores training-free, layer-adaptive KV cache pruning across 128k-token contexts.",
+        "instagram_caption": "New arXiv preprint (not yet peer-reviewed): KV-Prune tests training-free layer-adaptive KV cache compression for 128k-token inference on single GPUs using Llama-3-8B. Worth watching for inference optimization ideas. #MLInfrastructure #Inference #AppliedAI",
+        "creative_idea": "Clean memory-bar schematic showing standard 128k KV cache growth vs layer-adaptive pruned memory blocks on a single GPU.",
+        "source_url": "https://rss.arxiv.org/abs/2612.04192"
+      }
+    ],
+    "aggregate_summary": {
+      "total_candidates": 5,
+      "selected_count": 3,
+      "rejected_count": 2
+    }
+  }
+}

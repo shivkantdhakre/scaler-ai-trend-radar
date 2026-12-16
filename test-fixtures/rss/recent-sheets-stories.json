@@ -1,0 +1,15 @@
+{
+  "fixture_note": "Mock recent Google Sheets Stories rows used for testing 30-day cross-run deduplication.",
+  "rows": [
+    {
+      "story_id": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "title": "Previously Evaluated Story Within 30 Days",
+      "created_at": "2026-12-10T03:00:00.000Z"
+    },
+    {
+      "story_id": "1111111111111111111111111111111111111111111111111111111111111111",
+      "title": "Old Story Outside 30 Day Lookback",
+      "created_at": "2026-10-01T03:00:00.000Z"
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "fixture_note": "Deterministic invalid Gemini output edge cases for validator unit tests.",
+  "malformed_json_text": "{ \"evaluations\": [ { \"story_id\": \"abc\", ",
+  "unknown_story_id_payload": {
+    "evaluations": [
+      {
+        "story_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "decision": "selected",
+        "total_score": 85,
+        "score_breakdown": {
+          "audience_relevance": 25,
+          "practical_technical_usefulness": 20,
+          "novelty_significance": 15,
+          "source_credibility": 15,
+          "freshness": 10
+        },
+        "topic_category": "ai_engineering",
+        "audience_relevance_reason": "Relevant.",
+        "technical_significance": "Significant.",
+        "selection_reason": "Hallucinated ID.",
+        "rejection_reason": null,
+        "evidence_limitations": "None",
+        "published_at": "2026-12-16T00:00:00.000Z",
+        "event_date": null
+      }
+    ],
+    "selected_stories": [
+      {
+        "story_id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "short_summary": "Summary that references an unknown story ID.",
+        "why_scaler_should_post": "Reason for posting.",
+        "linkedin_hook": "Hook text for LinkedIn.",
+        "instagram_caption": "Caption text for Instagram.",
+        "creative_idea": "Creative visual direction.",
+        "source_url": "https://example.com/unknown"
+      }
+    ],
+    "aggregate_summary": {
+      "total_candidates": 1,
+      "selected_count": 1,
+      "rejected_count": 0
+    }
+  }
+}

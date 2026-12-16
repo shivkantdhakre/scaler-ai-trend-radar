@@ -1,0 +1,177 @@
+{
+  "fixture_note": "Deterministic RSS/Atom sample items for offline unit and pipeline verification. Not live news data.",
+  "reference_now_iso": "2026-12-16T03:00:00.000Z",
+  "items": [
+    {
+      "fixture_case": "1_recent_llm_api_release",
+      "expected_prefilter": "keep",
+      "expected_editorial_decision": "selected",
+      "source": {
+        "id": "openai_news",
+        "name": "OpenAI News",
+        "type": "primary",
+        "priority": 1
+      },
+      "raw_item": {
+        "title": "Introducing Structured Outputs v2 and Deterministic Tool Schemas in the Responses API",
+        "link": "https://OpenAI.com/index/structured-outputs-v2/?utm_source=rss&ref=feed#top",
+        "isoDate": "2026-12-16T00:30:00.000Z",
+        "contentSnippet": "<p>Developers can now enforce strict JSON Schema validation across nested tool calls with zero extra latency overhead. Released on 2026-12-16 with updated Python and TypeScript SDK support.</p>",
+        "creator": "OpenAI Platform Team"
+      }
+    },
+    {
+      "fixture_case": "2_new_open_source_ai_framework",
+      "expected_prefilter": "keep",
+      "expected_editorial_decision": "selected",
+      "source": {
+        "id": "huggingface_blog",
+        "name": "Hugging Face Blog",
+        "type": "primary_ecosystem",
+        "priority": 1
+      },
+      "raw_item": {
+        "title": "smol-eval: Open-Source Apache 2.0 Evaluation Harness for RAG and Tool-Using Agents",
+        "link": "https://huggingface.co/blog/smol-eval/?fbclid=IwAR12345",
+        "pubDate": "Tue, 15 Dec 2026 21:00:00 GMT",
+        "summary": "Hugging Face released smol-eval under Apache 2.0, enabling ML engineers to run reproducible latency, grounding, and tool-accuracy evaluations locally against vLLM and TGI endpoints."
+      }
+    },
+    {
+      "fixture_case": "3_practical_research_preprint",
+      "expected_prefilter": "keep",
+      "expected_editorial_decision": "selected",
+      "source": {
+        "id": "arxiv_cs_ai",
+        "name": "arXiv cs.AI",
+        "type": "research_preprint",
+        "priority": 2
+      },
+      "raw_item": {
+        "title": "KV-Prune: Layer-Adaptive KV Cache Compression for Long-Context Serving on Single GPUs",
+        "link": "https://rss.arxiv.org/abs/2612.04192",
+        "published": "2026-12-15T15:00:00Z",
+        "description": "Preprint proposing a training-free KV cache pruning heuristic for 128k-token inference workloads. Authors report memory reductions across Llama-3-8B benchmarks without retraining."
+      }
+    },
+    {
+      "fixture_case": "4_funding_announcement_reject",
+      "expected_prefilter": "reject_deterministic",
+      "expected_editorial_decision": "rejected",
+      "source": {
+        "id": "nvidia_blog",
+        "name": "NVIDIA Blog",
+        "type": "primary_infrastructure",
+        "priority": 2
+      },
+      "raw_item": {
+        "title": "CloudScale AI Raises $180M Series C Funding Round Led by Apex Ventures",
+        "link": "https://blogs.nvidia.com/blog/cloudscale-series-c/",
+        "isoDate": "2026-12-15T18:00:00.000Z",
+        "contentSnippet": "CloudScale AI announced a $180M Series C funding round at a $1.2B valuation to expand enterprise sales teams across North America and Europe."
+      }
+    },
+    {
+      "fixture_case": "5_acquisition_corporate_reject",
+      "expected_prefilter": "reject_deterministic",
+      "expected_editorial_decision": "rejected",
+      "source": {
+        "id": "aws_ml_blog",
+        "name": "AWS Machine Learning Blog",
+        "type": "primary_engineering",
+        "priority": 2
+      },
+      "raw_item": {
+        "title": "DataCorp Enters Merger Agreement to Acquire AnalyticsCo Enterprise Division",
+        "link": "https://aws.amazon.com/blogs/machine-learning/datacorp-merger-agreement/",
+        "isoDate": "2026-12-15T16:00:00.000Z",
+        "contentSnippet": "DataCorp signed a definitive merger agreement to acquire AnalyticsCo's enterprise sales organization. Transaction closing is subject to regulatory approval."
+      }
+    },
+    {
+      "fixture_case": "6_stock_market_news_reject",
+      "expected_prefilter": "reject_deterministic",
+      "expected_editorial_decision": "rejected",
+      "source": {
+        "id": "nvidia_blog",
+        "name": "NVIDIA Blog",
+        "type": "primary_infrastructure",
+        "priority": 2
+      },
+      "raw_item": {
+        "title": "Chipmaker Shares Surge 9% Ahead of Q4 Earnings on Wall Street Optimism",
+        "link": "https://blogs.nvidia.com/blog/q4-earnings-market-cap-update/",
+        "isoDate": "2026-12-15T20:00:00.000Z",
+        "contentSnippet": "Shares surged in afternoon trading ahead of quarterly earnings as analysts raised price targets on NASDAQ:NVDA."
+      }
+    },
+    {
+      "fixture_case": "7_stale_story_over_48h_reject",
+      "expected_prefilter": "reject_stale",
+      "expected_editorial_decision": "rejected",
+      "source": {
+        "id": "google_deepmind",
+        "name": "Google DeepMind",
+        "type": "primary",
+        "priority": 1
+      },
+      "raw_item": {
+        "title": "Archived Release Notes: Multimodal Tokenizer Benchmark Update",
+        "link": "https://deepmind.google/discover/blog/archived-tokenizer-update/",
+        "isoDate": "2026-12-13T10:00:00.000Z",
+        "contentSnippet": "Technical notes covering tokenizer compression behavior across code and multilingual corpora."
+      }
+    },
+    {
+      "fixture_case": "8_duplicate_canonical_url_retain_one",
+      "expected_prefilter": "keep_then_dedup_remove",
+      "expected_editorial_decision": "deduplicated",
+      "source": {
+        "id": "simon_willison",
+        "name": "Simon Willison's Weblog",
+        "type": "independent_technical_commentary",
+        "priority": 2
+      },
+      "raw_item": {
+        "title": "OpenAI Structured Outputs v2 Notes (Syndicated Link)",
+        "link": "https://openai.com/index/structured-outputs-v2?gclid=EAIaIQobChMI&utm_campaign=daily",
+        "isoDate": "2026-12-16T01:15:00.000Z",
+        "contentSnippet": "Short pointer to OpenAI's new Structured Outputs v2 release in the Responses API."
+      }
+    },
+    {
+      "fixture_case": "9_generic_opinion_no_evidence_reject",
+      "expected_prefilter": "keep_then_ai_reject",
+      "expected_editorial_decision": "rejected",
+      "source": {
+        "id": "simon_willison",
+        "name": "Simon Willison's Weblog",
+        "type": "independent_technical_commentary",
+        "priority": 2
+      },
+      "raw_item": {
+        "title": "Why AI Will Completely Transform Every Software Team Over the Next Decade",
+        "link": "https://simonwillison.net/2026/Dec/15/ai-predictions-essay/",
+        "isoDate": "2026-12-15T14:00:00.000Z",
+        "contentSnippet": "High-level commentary predicting that software engineering culture will change dramatically by 2035. Contains no benchmarks, tools, code examples, or new empirical findings."
+      }
+    },
+    {
+      "fixture_case": "10_developer_ai_tool_release_eligible",
+      "expected_prefilter": "keep",
+      "expected_editorial_decision": "rejected_or_4th_eligible",
+      "source": {
+        "id": "aws_ml_blog",
+        "name": "AWS Machine Learning Blog",
+        "type": "primary_engineering",
+        "priority": 2
+      },
+      "raw_item": {
+        "title": "Zero-Copy Vector Indexing in OpenSearch for Production Hybrid RAG Workloads",
+        "link": "https://aws.amazon.com/blogs/machine-learning/zero-copy-vector-indexing-opensearch/",
+        "isoDate": "2026-12-15T06:00:00.000Z",
+        "contentSnippet": "Walkthrough of memory-mapped HNSW indexing and query tuning parameters for engineers running hybrid semantic-lexical search pipelines in production."
+      }
+    }
+  ]
+}
