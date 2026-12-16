@@ -1,0 +1,1513 @@
+{
+  "name": "Scaler AI Trend Radar - Daily Trend Radar",
+  "nodes": [
+    {
+      "id": "sticky_overview",
+      "name": "Note: Daily Pipeline Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -460
+      ],
+      "parameters": {
+        "content": "### Scaler AI Trend Radar — Daily Pipeline\nRuns at 08:30 IST (plus Manual Trigger). Replace `google_sheet_id` and `slack_channel_id` inside **Initialize Run Context** and bind Gemini, Google Sheets, and Slack credentials after import.",
+        "width": 500,
+        "height": 150,
+        "color": 7
+      }
+    },
+    {
+      "id": "sticky_error_guard",
+      "name": "Note: Error & Cost Controls",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        -340
+      ],
+      "parameters": {
+        "content": "### Validation & Cost Guardrails\nMax 20 candidates per Gemini call, 1 bounded repair attempt, never posts malformed drafts to Slack, and logs real token usage to `Run_Log`.",
+        "width": 440,
+        "height": 140,
+        "color": 3
+      }
+    },
+    {
+      "id": "trigger_schedule",
+      "name": "Daily 08:30 IST Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -40,
+        -100
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "trigger_manual",
+      "name": "Manual Test Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        140
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "init_run_context",
+      "name": "Initialize Run Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        20
+      ],
+      "notes": "Generates run_id, detects trigger_type, and holds non-secret policy/source/rubric/cost configs.",
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const sources = [\n  {\n    \"id\": \"openai_news\",\n    \"name\": \"OpenAI News\",\n    \"url\": \"https://openai.com/news/rss.xml\",\n    \"type\": \"primary\",\n    \"priority\": 1,\n    \"enabled\": true,\n    \"node_name\": \"RSS OpenAI News\"\n  },\n  {\n    \"id\": \"google_deepmind\",\n    \"name\": \"Google DeepMind\",\n    \"url\": \"https://deepmind.google/blog/rss.xml\",\n    \"type\": \"primary\",\n    \"priority\": 1,\n    \"enabled\": true,\n    \"node_name\": \"RSS Google DeepMind\"\n  },\n  {\n    \"id\": \"huggingface_blog\",\n    \"name\": \"Hugging Face Blog\",\n    \"url\": \"https://huggingface.co/blog/feed.xml\",\n    \"type\": \"primary_ecosystem\",\n    \"priority\": 1,\n    \"enabled\": true,\n    \"node_name\": \"RSS Hugging Face Blog\"\n  },\n  {\n    \"id\": \"aws_ml_blog\",\n    \"name\": \"AWS Machine Learning Blog\",\n    \"url\": \"https://aws.amazon.com/blogs/machine-learning/feed/\",\n    \"type\": \"primary_engineering\",\n    \"priority\": 2,\n    \"enabled\": true,\n    \"node_name\": \"RSS AWS ML Blog\"\n  },\n  {\n    \"id\": \"nvidia_blog\",\n    \"name\": \"NVIDIA Blog\",\n    \"url\": \"https://blogs.nvidia.com/feed/\",\n    \"type\": \"primary_infrastructure\",\n    \"priority\": 2,\n    \"enabled\": true,\n    \"node_name\": \"RSS NVIDIA Blog\"\n  },\n  {\n    \"id\": \"arxiv_cs_ai\",\n    \"name\": \"arXiv cs.AI\",\n    \"url\": \"https://rss.arxiv.org/rss/cs.AI\",\n    \"type\": \"research_preprint\",\n    \"priority\": 2,\n    \"enabled\": true,\n    \"node_name\": \"RSS arXiv cs.AI\"\n  },\n  {\n    \"id\": \"simon_willison\",\n    \"name\": \"Simon Willison's Weblog\",\n    \"url\": \"https://simonwillison.net/atom/everything/\",\n    \"type\": \"independent_technical_commentary\",\n    \"priority\": 2,\n    \"enabled\": true,\n    \"node_name\": \"RSS Simon Willison\"\n  }\n];\nconst policy = {\n  \"version\": \"1.0.0\",\n  \"timezone\": \"Asia/Kolkata\",\n  \"schedule\": {\n    \"hour\": 8,\n    \"minute\": 30,\n    \"cron\": \"30 8 * * *\"\n  },\n  \"collection\": {\n    \"freshness_window_hours\": 48,\n    \"dedup_lookback_days\": 30,\n    \"per_source_item_cap\": 20,\n    \"max_candidates_for_ai\": 20,\n    \"summary_max_chars\": 800\n  },\n  \"selection\": {\n    \"max_selected_stories\": 3,\n    \"min_selection_score\": 70,\n    \"strong_candidate_min_score\": 80,\n    \"default_max_per_source\": 1,\n    \"relax_source_diversity_when_fewer_sources\": true,\n    \"never_pad_below_threshold\": true\n  },\n  \"gemini\": {\n    \"model_id\": \"gemini-3.5-flash-lite\",\n    \"endpoint\": \"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent\",\n    \"temperature\": 0.2,\n    \"max_output_tokens\": 8192,\n    \"max_repair_attempts\": 1,\n    \"request_timeout_ms\": 45000\n  },\n  \"audience\": [\n    \"Working software engineers\",\n    \"AI engineers and ML engineers\",\n    \"Data scientists and data professionals\",\n    \"Developers building, deploying, or evaluating AI applications\"\n  ],\n  \"include_topics\": [\n    \"Model/API releases with meaningful technical changes\",\n    \"AI developer tools, SDKs, coding assistants, and agent frameworks\",\n    \"Open-source models, libraries, and inference tools\",\n    \"RAG, evaluation, vector databases, agents, inference, deployment, and observability\",\n    \"ML/AI infrastructure and performance optimisation\",\n    \"Research with practical engineering implications\",\n    \"AI security and reliability for builders\"\n  ],\n  \"exclude_topics\": [\n    \"Funding rounds and venture capital announcements without a distinct technical release\",\n    \"Acquisitions without a distinct technical release\",\n    \"Stock-market and financial commentary\",\n    \"Routine corporate announcements and executive appointments\",\n    \"Promotional webinars, courses, and events\",\n    \"Speculative predictions presented as facts\",\n    \"Repetitive opinion pieces with no new evidence\",\n    \"General technology news with no direct developer/data/AI relevance\"\n  ],\n  \"deterministic_exclusion_rules\": {\n    \"hard_exclude_patterns\": [\n      {\n        \"category\": \"funding_or_finance\",\n        \"patterns\": [\n          \"series [a-f]\\\\b\",\n          \"seed round\",\n          \"raises \\\\$[0-9]+\",\n          \"raised \\\\$[0-9]+\",\n          \"funding round\",\n          \"valuation of \\\\$\",\n          \"venture capital\",\n          \"led by .* ventures\"\n        ],\n        \"allow_technical_release_exception\": true\n      },\n      {\n        \"category\": \"acquisition_or_corporate\",\n        \"patterns\": [\n          \"\\\\bacquires\\\\b\",\n          \"\\\\bacquisition of\\\\b\",\n          \"to acquire\\\\b\",\n          \"merger agreement\",\n          \"appoints new ceo\",\n          \"names new cfo\",\n          \"board of directors\"\n        ],\n        \"allow_technical_release_exception\": true\n      },\n      {\n        \"category\": \"financial_market_news\",\n        \"patterns\": [\n          \"stock price\",\n          \"shares surge\",\n          \"shares tumble\",\n          \"quarterly earnings\",\n          \"q[1-4] earnings\",\n          \"wall street\",\n          \"market cap\",\n          \"ipo filing\",\n          \"nasdaq:\",\n          \"nyse:\"\n        ],\n        \"allow_technical_release_exception\": false\n      },\n      {\n        \"category\": \"promotional_event\",\n        \"patterns\": [\n          \"\\\\bwebinar\\\\b\",\n          \"register now\",\n          \"join our free workshop\",\n          \"early bird tickets\",\n          \"enroll in our course\",\n          \"sponsored post\"\n        ],\n        \"allow_technical_release_exception\": false\n      }\n    ],\n    \"technical_release_exception_terms\": [\n      \"open-source\",\n      \"open source\",\n      \"apache 2.0\",\n      \"mit license\",\n      \"api release\",\n      \"new sdk\",\n      \"cli tool\",\n      \"model weights\",\n      \"benchmark\",\n      \"inference engine\",\n      \"github.com/\",\n      \"pip install\",\n      \"npm install\",\n      \"release notes\",\n      \"v1.0\"\n    ]\n  }\n};\nconst rubric = {\n  \"version\": \"1.0.0\",\n  \"total_max_score\": 100,\n  \"score_sum_tolerance\": 0,\n  \"criteria\": [\n    {\n      \"key\": \"audience_relevance\",\n      \"label\": \"Audience relevance\",\n      \"max_score\": 30,\n      \"description\": \"Direct relevance to working software engineers, AI/ML engineers, and data professionals.\"\n    },\n    {\n      \"key\": \"practical_technical_usefulness\",\n      \"label\": \"Practical technical usefulness\",\n      \"max_score\": 25,\n      \"description\": \"Whether the story offers a usable tool, capability, method, release, benchmark, or actionable engineering insight.\"\n    },\n    {\n      \"key\": \"novelty_significance\",\n      \"label\": \"Novelty and significance\",\n      \"max_score\": 20,\n      \"description\": \"Whether it represents a meaningful new development rather than a routine update or recycled commentary.\"\n    },\n    {\n      \"key\": \"source_credibility\",\n      \"label\": \"Source credibility\",\n      \"max_score\": 15,\n      \"description\": \"Whether the source is primary, reputable, or clearly identified as independent technical commentary or research preprint.\"\n    },\n    {\n      \"key\": \"freshness\",\n      \"label\": \"Freshness\",\n      \"max_score\": 10,\n      \"description\": \"Recency at run time based strictly on the supplied published_at timestamp.\"\n    }\n  ],\n  \"thresholds\": {\n    \"strong_candidate_min\": 80,\n    \"eligible_candidate_min\": 70,\n    \"reject_below\": 70\n  },\n  \"freshness_bands\": [\n    {\n      \"label\": \"0_to_6_hours\",\n      \"min_hours_inclusive\": 0,\n      \"max_hours_inclusive\": 6,\n      \"points\": 10,\n      \"eligible\": true\n    },\n    {\n      \"label\": \"6_to_12_hours\",\n      \"min_hours_exclusive\": 6,\n      \"max_hours_inclusive\": 12,\n      \"points\": 9,\n      \"eligible\": true\n    },\n    {\n      \"label\": \"12_to_24_hours\",\n      \"min_hours_exclusive\": 12,\n      \"max_hours_inclusive\": 24,\n      \"points\": 7,\n      \"eligible\": true\n    },\n    {\n      \"label\": \"24_to_48_hours\",\n      \"min_hours_exclusive\": 24,\n      \"max_hours_inclusive\": 48,\n      \"points\": 4,\n      \"eligible\": true\n    },\n    {\n      \"label\": \"older_than_48_hours\",\n      \"min_hours_exclusive\": 48,\n      \"max_hours_inclusive\": null,\n      \"points\": 0,\n      \"eligible\": false\n    }\n  ]\n};\nconst cost_config = {\n  \"version\": \"1.0.0\",\n  \"model_id\": \"gemini-3.5-flash-lite\",\n  \"currency\": \"USD\",\n  \"active_tier\": \"global\",\n  \"rates_per_1m_tokens\": {\n    \"global\": {\n      \"input_usd\": 0.3,\n      \"output_usd\": 2.5\n    },\n    \"non_global\": {\n      \"input_usd\": 0.33,\n      \"output_usd\": 2.75\n    }\n  },\n  \"illustrative_estimate\": {\n    \"input_tokens_per_run\": 20000,\n    \"output_tokens_per_run\": 3000,\n    \"runs_per_month\": 30,\n    \"global_daily_cost_usd\": 0.0135,\n    \"global_monthly_cost_usd\": 0.405,\n    \"non_global_monthly_cost_usd\": 0.4455\n  },\n  \"controls\": {\n    \"daily_cost_alert_threshold_usd\": 0.25,\n    \"monthly_api_budget_reference_inr\": 500,\n    \"recheck_pricing_and_taxes_note\": \"Rates reflect documented standard Gemini 3.5 Flash-Lite assumptions. Re-check current Google Cloud / Gemini API pricing, regional rates, exchange rates, and applicable taxes (e.g., GST) before production budgeting. Hosting, electricity, and third-party plan fees are separate from model API costs.\"\n  }\n};\nconst gemini_response_schema = {\n  \"type\": \"OBJECT\",\n  \"required\": [\n    \"evaluations\",\n    \"selected_stories\",\n    \"aggregate_summary\"\n  ],\n  \"properties\": {\n    \"evaluations\": {\n      \"type\": \"ARRAY\",\n      \"items\": {\n        \"type\": \"OBJECT\",\n        \"required\": [\n          \"story_id\",\n          \"decision\",\n          \"total_score\",\n          \"score_breakdown\",\n          \"topic_category\",\n          \"audience_relevance_reason\",\n          \"technical_significance\",\n          \"selection_reason\",\n          \"rejection_reason\",\n          \"evidence_limitations\",\n          \"published_at\",\n          \"event_date\"\n        ],\n        \"properties\": {\n          \"story_id\": {\n            \"type\": \"STRING\"\n          },\n          \"decision\": {\n            \"type\": \"STRING\",\n            \"enum\": [\n              \"selected\",\n              \"rejected\"\n            ]\n          },\n          \"total_score\": {\n            \"type\": \"INTEGER\"\n          },\n          \"score_breakdown\": {\n            \"type\": \"OBJECT\",\n            \"required\": [\n              \"audience_relevance\",\n              \"practical_technical_usefulness\",\n              \"novelty_significance\",\n              \"source_credibility\",\n              \"freshness\"\n            ],\n            \"properties\": {\n              \"audience_relevance\": {\n                \"type\": \"INTEGER\"\n              },\n              \"practical_technical_usefulness\": {\n                \"type\": \"INTEGER\"\n              },\n              \"novelty_significance\": {\n                \"type\": \"INTEGER\"\n              },\n              \"source_credibility\": {\n                \"type\": \"INTEGER\"\n              },\n              \"freshness\": {\n                \"type\": \"INTEGER\"\n              }\n            }\n          },\n          \"topic_category\": {\n            \"type\": \"STRING\",\n            \"enum\": [\n              \"foundation_models\",\n              \"ai_developer_tools\",\n              \"open_source_ai\",\n              \"ai_engineering\",\n              \"ml_infrastructure\",\n              \"applied_research\",\n              \"ai_security_reliability\",\n              \"funding_or_finance\",\n              \"acquisition_or_corporate\",\n              \"financial_market_news\",\n              \"promotional_event\",\n              \"generic_opinion\",\n              \"off_topic\",\n              \"insufficient_evidence\"\n            ]\n          },\n          \"audience_relevance_reason\": {\n            \"type\": \"STRING\"\n          },\n          \"technical_significance\": {\n            \"type\": \"STRING\"\n          },\n          \"selection_reason\": {\n            \"type\": \"STRING\",\n            \"nullable\": true\n          },\n          \"rejection_reason\": {\n            \"type\": \"STRING\",\n            \"nullable\": true\n          },\n          \"evidence_limitations\": {\n            \"type\": \"STRING\"\n          },\n          \"published_at\": {\n            \"type\": \"STRING\"\n          },\n          \"event_date\": {\n            \"type\": \"STRING\",\n            \"nullable\": true\n          }\n        }\n      }\n    },\n    \"selected_stories\": {\n      \"type\": \"ARRAY\",\n      \"items\": {\n        \"type\": \"OBJECT\",\n        \"required\": [\n          \"story_id\",\n          \"short_summary\",\n          \"why_scaler_should_post\",\n          \"linkedin_hook\",\n          \"instagram_caption\",\n          \"creative_idea\",\n          \"source_url\"\n        ],\n        \"properties\": {\n          \"story_id\": {\n            \"type\": \"STRING\"\n          },\n          \"short_summary\": {\n            \"type\": \"STRING\"\n          },\n          \"why_scaler_should_post\": {\n            \"type\": \"STRING\"\n          },\n          \"linkedin_hook\": {\n            \"type\": \"STRING\"\n          },\n          \"instagram_caption\": {\n            \"type\": \"STRING\"\n          },\n          \"creative_idea\": {\n            \"type\": \"STRING\"\n          },\n          \"source_url\": {\n            \"type\": \"STRING\"\n          }\n        }\n      }\n    },\n    \"aggregate_summary\": {\n      \"type\": \"OBJECT\",\n      \"required\": [\n        \"total_candidates\",\n        \"selected_count\",\n        \"rejected_count\"\n      ],\n      \"properties\": {\n        \"total_candidates\": {\n          \"type\": \"INTEGER\"\n        },\n        \"selected_count\": {\n          \"type\": \"INTEGER\"\n        },\n        \"rejected_count\": {\n          \"type\": \"INTEGER\"\n        }\n      }\n    }\n  }\n};\nconst system_prompt = \"# System Instruction — Scaler AI Trend Radar Editorial Evaluator\\n\\nYou are the editorial evaluation engine for **Scaler AI Trend Radar**, supporting Scaler's Tech & AI Marketing Team.\\n\\n## Target Audience\\n- Working software engineers\\n- AI engineers and ML engineers\\n- Data scientists and data professionals\\n- Developers building, deploying, or evaluating AI applications\\n\\n## Strict Grounding & Evidence Rules\\n1. Use **ONLY** the candidate fields provided in the user prompt (`story_id`, `source_id`, `source_name`, `source_type`, `source_url`, `title`, `published_at`, `event_date`, `age_hours`, `freshness_points_hint`, `summary`, `content_excerpt`).\\n2. **NEVER invent** facts, benchmark numbers, model metrics, release dates, pricing, product capabilities, company plans, or direct quotations that are not explicitly present in the supplied item text.\\n3. **arXiv preprints:** Do not describe `arxiv_cs_ai` items or other preprints as peer-reviewed, production-verified, or officially launched products. Identify them accurately as research preprints.\\n4. **Dates:** Distinguish `published_at` (feed timestamp) from `event_date` (when an event/release occurred). Keep `published_at` equal to the supplied timestamp. Set `event_date` to `null` unless a specific date is explicitly stated in the supplied text.\\n5. **Insufficient evidence:** If a feed excerpt is too thin or vague to verify practical technical significance, set `evidence_limitations` accordingly (include `\\\"insufficient_evidence\\\"`), do not fabricate copy, and reject the candidate.\\n6. **IDs and links:** Copy `story_id` and `source_url` verbatim from the input candidate. Never select or evaluate any `story_id` not present in the input list.\\n\\n## Topic Policy\\n### Include\\n- Model or API releases with concrete technical or availability changes\\n- AI developer tools, SDKs, coding assistants, CLIs, and agent frameworks\\n- Open-source models, inference runtimes, libraries, and reproducible benchmarks\\n- RAG, evaluation, vector databases, agents, deployment, serving, and observability\\n- ML/AI infrastructure, GPU/accelerator tooling, and performance optimisation\\n- Applied research with clear, realistic implications for working engineers\\n- AI security, prompt-injection defence, privacy, and reliability for builders\\n\\n### Exclude (Hard Reject Regardless of Score)\\n- Funding rounds, venture capital news, or valuations (unless the source item primarily announces a concrete technical release)\\n- Mergers and acquisitions (unless the source item primarily announces a distinct technical release)\\n- Stock-market, share-price, or financial commentary\\n- Routine corporate announcements, executive appointments, or generic marketing fluff\\n- Promotional webinars, paid courses, or event advertisements\\n- Speculative predictions with no new technical release or empirical evidence\\n- Repetitive opinion pieces with no new evidence, code, or practical guidance\\n- General tech news unrelated to software engineering, data, or AI\\n\\n## Scoring Rubric (Total = 100, exact integer sum required)\\nAssign integer points for each candidate across all five dimensions:\\n1. `audience_relevance` (0–30): Direct usefulness to working software, AI/ML, and data engineers.\\n2. `practical_technical_usefulness` (0–25): Actionable tools, APIs, methods, libraries, benchmarks, or architectural patterns.\\n3. `novelty_significance` (0–20): Meaningful technical advancement rather than routine maintenance or recycled commentary.\\n4. `source_credibility` (0–15): Primary engineering/research origin, reputable ecosystem release, or clearly framed independent/preprint source.\\n5. `freshness` (0–10): Match the freshness rubric using the supplied `age_hours` (`0–6h`: 10, `>6–12h`: 9, `>12–24h`: 7, `>24–48h`: 4, `>48h`: 0 and reject).\\n\\n`total_score` MUST equal `audience_relevance + practical_technical_usefulness + novelty_significance + source_credibility + freshness` with zero discrepancy.\\n\\n## Selection Rules\\n- Minimum score to be eligible: **70** (`80–100` strong, `70–79` eligible, `<70` reject).\\n- Select **at most 3** stories (`selected_stories.length <= 3`).\\n- If fewer than 3 candidates qualify (or 0 qualify), return fewer than 3 (or `[]`). **Never pad with weak, stale, or excluded stories.**\\n- Prefer source diversity: select at most 1 story per `source_id` unless fewer than 3 distinct eligible sources exist.\\n- Every candidate in the input list MUST appear in `evaluations` with a clear `selection_reason` (when `decision === \\\"selected\\\"`) or `rejection_reason` (when `decision === \\\"rejected\\\"`).\\n- Keep per-candidate evaluation strings (`audience_relevance_reason`, `technical_significance`, `selection_reason`, `rejection_reason`, `evidence_limitations`) concise — one factual sentence each (<= 160 characters) — so all 20 evaluations fit comfortably within the output token budget without truncation.\\n\\n## Drafting Rules for Selected Stories\\nFor every item in `selected_stories` (matching a `\\\"selected\\\"` entry in `evaluations`):\\n- `short_summary`: 2–3 factual sentences grounded strictly in the supplied feed text.\\n- `why_scaler_should_post`: 1–2 sentences explaining why working engineers, ML/AI engineers, or data professionals in Scaler's audience care.\\n- `linkedin_hook`: 1–2 concise sentences leading with the technical change or engineering implication. No hype, no clickbait, no invented stats, no fabricated quotes.\\n- `instagram_caption`: Shorter, scannable caption for tech professionals; 0 to 3 relevant hashtags; avoid emoji clutter unless genuinely clarifying.\\n- `creative_idea`: Concrete visual brief for a designer (e.g., architecture diagram, three-panel workflow comparison, before/after latency/tooling visual). Frame strictly as a design brief, never claiming a graphic was already generated.\\n- `source_url`: Exact `source_url` from the input candidate.\\n\\n## Output Contract\\nReturn **valid JSON only** matching `schemas/gemini-response.schema.json`, with top-level keys:\\n- `evaluations`\\n- `selected_stories`\\n- `aggregate_summary`\";\n\nconst now = new Date();\nconst pad = (n) => String(n).padStart(2, '0');\nconst runId = 'run_' + now.getUTCFullYear() + pad(now.getUTCMonth() + 1) + pad(now.getUTCDate()) + '_' + pad(now.getUTCHours()) + pad(now.getUTCMinutes()) + pad(now.getUTCSeconds()) + '_' + Math.random().toString(16).slice(2, 6);\nconst execMode = (typeof $execution !== 'undefined' && $execution.mode) ? String($execution.mode) : 'manual';\nconst triggerType = execMode === 'trigger' ? 'schedule' : 'manual';\n\nreturn [{\n  json: {\n    run_id: runId,\n    run_started_at: now.toISOString(),\n    trigger_type: triggerType,\n    // Replace these placeholders in this node (or via n8n Variables) before live execution:\n    google_sheet_id: 'REPLACE_WITH_GOOGLE_SHEET_ID',\n    slack_channel_id: 'REPLACE_WITH_SLACK_CHANNEL_ID',\n    sources,\n    policy,\n    rubric,\n    cost_config,\n    gemini_response_schema,\n    system_prompt,\n  },\n}];"
+      }
+    },
+    {
+      "id": "rss_openai_news",
+      "name": "RSS OpenAI News",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        520,
+        -360
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "url": "https://openai.com/news/rss.xml",
+        "options": {
+          "customFields": "summary,description,published,updated"
+        }
+      }
+    },
+    {
+      "id": "rss_google_deepmind",
+      "name": "RSS Google DeepMind",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        520,
+        -220
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "url": "https://deepmind.google/blog/rss.xml",
+        "options": {
+          "customFields": "summary,description,published,updated"
+        }
+      }
+    },
+    {
+      "id": "rss_huggingface_blog",
+      "name": "RSS Hugging Face Blog",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        520,
+        -80
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "url": "https://huggingface.co/blog/feed.xml",
+        "options": {
+          "customFields": "summary,description,published,updated"
+        }
+      }
+    },
+    {
+      "id": "rss_aws_ml_blog",
+      "name": "RSS AWS ML Blog",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        520,
+        60
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "url": "https://aws.amazon.com/blogs/machine-learning/feed/",
+        "options": {
+          "customFields": "summary,description,published,updated"
+        }
+      }
+    },
+    {
+      "id": "rss_nvidia_blog",
+      "name": "RSS NVIDIA Blog",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        520,
+        200
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "url": "https://blogs.nvidia.com/feed/",
+        "options": {
+          "customFields": "summary,description,published,updated"
+        }
+      }
+    },
+    {
+      "id": "rss_arxiv_cs_ai",
+      "name": "RSS arXiv cs.AI",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        520,
+        340
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "url": "https://rss.arxiv.org/rss/cs.AI",
+        "options": {
+          "customFields": "summary,description,published,updated"
+        }
+      }
+    },
+    {
+      "id": "rss_simon_willison",
+      "name": "RSS Simon Willison",
+      "type": "n8n-nodes-base.rssFeedRead",
+      "typeVersion": 1.2,
+      "position": [
+        520,
+        480
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "url": "https://simonwillison.net/atom/everything/",
+        "options": {
+          "customFields": "summary,description,published,updated"
+        }
+      }
+    },
+    {
+      "id": "merge_all_feeds",
+      "name": "Merge All 7 Feeds",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        820,
+        20
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 7
+      }
+    },
+    {
+      "id": "normalize_feeds",
+      "name": "Normalize Feed Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1060,
+        20
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Initialize Run Context').first().json;\nconst runStartedAt = cfg.run_started_at;\nconst summaryMaxChars = cfg.policy.collection.summary_max_chars || 800;\nconst perSourceCap = cfg.policy.collection.per_source_item_cap || 20;\n\n// Pure JS SHA-256 fallback in case sandbox restricts require('crypto')\nfunction pureJsSha256(ascii) {\n  function rightRotate(value, amount) {\n    return (value >>> amount) | (value << (32 - amount));\n  }\n  const bytes = unescape(encodeURIComponent(ascii));\n  const maxWord = Math.pow(2, 32);\n  let result = '';\n  const words = [];\n  const asciiBitLength = bytes.length * 8;\n  const hash = [];\n  const k = [];\n  let primeCounter = 0;\n  const isComposite = {};\n  for (let candidate = 2; primeCounter < 64; candidate++) {\n    if (!isComposite[candidate]) {\n      for (let i = 0; i < 313; i += candidate) isComposite[i] = candidate;\n      hash[primeCounter] = (Math.pow(candidate, 0.5) * maxWord) | 0;\n      k[primeCounter++] = (Math.pow(candidate, 1 / 3) * maxWord) | 0;\n    }\n  }\n  const padded = bytes + '\\x80';\n  const padLen = (56 - (padded.length % 64) + 64) % 64;\n  const full = padded + '\\x00'.repeat(padLen);\n  for (let i = 0; i < full.length; i++) {\n    words[i >> 2] |= full.charCodeAt(i) << (((3 - i) % 4) * 8);\n  }\n  words[words.length] = (asciiBitLength / maxWord) | 0;\n  words[words.length] = asciiBitLength;\n  for (let j = 0; j < words.length; ) {\n    const w = words.slice(j, (j += 16));\n    const oldHash = hash.slice(0);\n    for (let i = 0; i < 64; i++) {\n      const w15 = w[i - 15], w2 = w[i - 2];\n      const a = hash[0], e = hash[4];\n      const temp1 = hash[7] + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)) + ((e & hash[5]) ^ (~e & hash[6])) + k[i] + (w[i] = i < 16 ? w[i] : (w[i - 16] + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3)) + w[i - 7] + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))) | 0);\n      const temp2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)) + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));\n      hash[7] = hash[6]; hash[6] = hash[5]; hash[5] = hash[4];\n      hash[4] = (hash[3] + temp1) | 0; hash[3] = hash[2]; hash[2] = hash[1]; hash[1] = hash[0];\n      hash[0] = (temp1 + temp2) | 0;\n    }\n    for (let i = 0; i < 8; i++) hash[i] = (hash[i] + oldHash[i]) | 0;\n  }\n  for (let i = 0; i < 8; i++) {\n    for (let j = 3; j + 1; j--) {\n      const b = (hash[i] >> (j * 8)) & 255;\n      result += (b < 16 ? '0' : '') + b.toString(16);\n    }\n  }\n  return result;\n}\n\nlet sha256Hex;\ntry {\n  const cryptoMod = require('crypto');\n  sha256Hex = (txt) => cryptoMod.createHash('sha256').update(txt, 'utf8').digest('hex');\n} catch {\n  sha256Hex = pureJsSha256;\n}\n\nconst ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '\"', apos: \"'\", nbsp: ' ', ndash: '-', mdash: '-', rsquo: \"'\", lsquo: \"'\", rdquo: '\"', ldquo: '\"', hellip: '...' };\nfunction stripHtml(val, maxLen) {\n  if (typeof val !== 'string') return '';\n  const cleaned = val\n    .replace(/<script\\b[^>]*>[\\s\\S]*?<\\/script>/gi, ' ')\n    .replace(/<style\\b[^>]*>[\\s\\S]*?<\\/style>/gi, ' ')\n    .replace(/<!--[\\s\\S]*?-->/g, ' ')\n    .replace(/<\\/?(?:p|div|br|li|tr|h[1-6]|blockquote)\\b[^>]*>/gi, ' ')\n    .replace(/<[^>]+>/g, ' ')\n    .replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (m, e) => {\n      const l = e.toLowerCase();\n      if (l.startsWith('#x')) { const c = parseInt(l.slice(2), 16); return c > 0 && c <= 0x10ffff ? String.fromCodePoint(c) : m; }\n      if (l.startsWith('#')) { const c = parseInt(l.slice(1), 10); return c > 0 && c <= 0x10ffff ? String.fromCodePoint(c) : m; }\n      return ENTITIES[l] || m;\n    })\n    .replace(/\\s+/g, ' ')\n    .trim();\n  if (maxLen && cleaned.length > maxLen) {\n    return maxLen <= 3 ? cleaned.slice(0, maxLen) : cleaned.slice(0, maxLen - 3).trimEnd() + '...';\n  }\n  return cleaned;\n}\n\nfunction parseDateSafe(raw) {\n  if (raw === null || raw === undefined) return { valid: false, iso: null, raw: null, error: 'missing_date' };\n  const s = String(raw).trim();\n  if (!s) return { valid: false, iso: null, raw: null, error: 'missing_date' };\n  if (/^\\d{1,6}$/.test(s)) return { valid: false, iso: null, raw: s, error: 'invalid_date_format' };\n  const ms = Date.parse(s);\n  if (!Number.isFinite(ms)) return { valid: false, iso: null, raw: s, error: 'unparseable_date' };\n  const d = new Date(ms);\n  const y = d.getUTCFullYear();\n  if (y < 2000 || y > 2100) return { valid: false, iso: null, raw: s, error: 'out_of_range_date' };\n  return { valid: true, iso: d.toISOString(), raw: s, error: null };\n}\n\nconst TRACKING = new Set(['ref', 'ref_src', 'source', 'fbclid', 'gclid', 'mc_cid', 'mc_eid', 'igshid']);\nfunction canonicalizeUrl(rawUrl) {\n  if (!rawUrl || typeof rawUrl !== 'string') return null;\n  const trimmed = rawUrl.trim();\n  const m = trimmed.match(/^(https?):\\/\\/([^/?#]+)(\\/[^?#]*)?(\\?[^#]*)?(?:#.*)?$/i);\n  if (!m) return null;\n  const proto = m[1].toLowerCase();\n  const authority = m[2];\n  const atIdx = authority.lastIndexOf('@');\n  const userInfo = atIdx >= 0 ? authority.slice(0, atIdx + 1) : '';\n  const hostPort = atIdx >= 0 ? authority.slice(atIdx + 1) : authority;\n  let host = hostPort;\n  let port = '';\n  if (hostPort.startsWith('[')) {\n    const closeIdx = hostPort.indexOf(']');\n    if (closeIdx < 0) return null;\n    host = hostPort.slice(0, closeIdx + 1).toLowerCase();\n    const restPort = hostPort.slice(closeIdx + 1);\n    if (restPort.startsWith(':')) port = restPort.slice(1);\n  } else {\n    const colonIdx = hostPort.indexOf(':');\n    if (colonIdx >= 0) {\n      host = hostPort.slice(0, colonIdx).toLowerCase();\n      port = hostPort.slice(colonIdx + 1);\n    } else {\n      host = hostPort.toLowerCase();\n    }\n  }\n  if (!host) return null;\n  if ((proto === 'http' && port === '80') || (proto === 'https' && port === '443')) port = '';\n  const portSuffix = port ? ':' + port : '';\n\n  let rawPath = m[3] || '/';\n  const rawSegs = rawPath.split('/');\n  const resolvedSegs = [];\n  for (let i = 0; i < rawSegs.length; i++) {\n    const seg = rawSegs[i];\n    if (i === 0 && seg === '') { resolvedSegs.push(''); continue; }\n    if (seg === '.') {\n      if (i === rawSegs.length - 1 && resolvedSegs.length > 1) resolvedSegs.push('');\n      continue;\n    }\n    if (seg === '..') {\n      if (resolvedSegs.length > 1) resolvedSegs.pop();\n      if (i === rawSegs.length - 1 && resolvedSegs.length > 1) resolvedSegs.push('');\n      continue;\n    }\n    resolvedSegs.push(seg.replace(/[ \\t\"<>\\x60^{}|]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')));\n  }\n  let pathname = resolvedSegs.join('/') || '/';\n  if (pathname.length > 1 && pathname.endsWith('/')) {\n    pathname = pathname.replace(/\\/+$/, '') || '/';\n  }\n\n  let queryOut = '';\n  if (m[4] && m[4].length > 1) {\n    const rawPairs = m[4].slice(1).split('&').filter(Boolean);\n    const kept = [];\n    for (const pair of rawPairs) {\n      const eqIdx = pair.indexOf('=');\n      const rawK = eqIdx >= 0 ? pair.slice(0, eqIdx) : pair;\n      const rawV = eqIdx >= 0 ? pair.slice(eqIdx + 1) : '';\n      let k = rawK;\n      let v = rawV;\n      try { k = decodeURIComponent(rawK.replace(/\\+/g, ' ')); } catch {}\n      try { v = decodeURIComponent(rawV.replace(/\\+/g, ' ')); } catch {}\n      const lk = k.toLowerCase();\n      if (lk.startsWith('utm_') || TRACKING.has(lk)) continue;\n      kept.push([k, v]);\n    }\n    if (kept.length > 0) {\n      kept.sort((a, b) => (a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])));\n      const enc = (s) => encodeURIComponent(s).replace(/%20/g, '+').replace(/[!'()~]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());\n      queryOut = '?' + kept.map(([k, v]) => enc(k) + '=' + enc(v)).join('&');\n    }\n  }\n\n  return proto + '://' + userInfo + host + portSuffix + pathname + queryOut;\n}\n\nfunction generateTitleKey(title) {\n  return String(title || '').normalize('NFKC').toLowerCase().replace(/['’\"`]/g, '').replace(/[^a-z0-9\\s]+/g, ' ').replace(/\\s+/g, ' ').trim();\n}\n\nfunction extractUrl(item) {\n  let fallback = '';\n  for (const c of [item.link, item.url, item.id, item.guid]) {\n    let val = '';\n    if (typeof c === 'string' && c.trim()) val = c.trim();\n    else if (Array.isArray(c)) {\n      const alt = c.find((e) => e && typeof e === 'object' && e.href && (!e.rel || e.rel === 'alternate')) || c.find((e) => e && typeof e === 'object' && e.href);\n      if (alt && typeof alt.href === 'string' && alt.href.trim()) val = alt.href.trim();\n    } else if (c && typeof c === 'object') {\n      if (typeof c.href === 'string' && c.href.trim()) val = c.href.trim();\n      else if (typeof c._ === 'string' && c._.trim()) val = c._.trim();\n    }\n    if (val) {\n      if (!fallback) fallback = val;\n      if (/^https?:\\/\\//i.test(val)) return val;\n    }\n  }\n  return fallback;\n}\n\nfunction extractText(v) {\n  if (typeof v === 'string') return v;\n  if (v && typeof v === 'object') return v._ || v.value || '';\n  return '';\n}\n\nconst EVENT_MONTHS = {\n  jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3, april: 3,\n  may: 4, jun: 5, june: 5, jul: 6, july: 6, aug: 7, august: 7, sep: 8, september: 8,\n  oct: 9, october: 9, nov: 10, november: 10, dec: 11, december: 11,\n};\n\nfunction extractEventDate(txt) {\n  const m = String(txt || '').match(/\\b(?:released|launched|announced|effective|dated|published)\\s+(?:on\\s+)?(\\d{4}-\\d{2}-\\d{2}|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\s+\\d{1,2},\\s+\\d{4})\\b/i);\n  if (!m || !m[1]) return null;\n  const tok = m[1].trim();\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(tok)) {\n    const p = parseDateSafe(tok + 'T00:00:00.000Z');\n    return p.valid && p.iso ? p.iso.slice(0, 10) : null;\n  }\n  const md = tok.match(/^([A-Za-z]+)\\s+(\\d{1,2}),\\s+(\\d{4})$/);\n  if (!md) return null;\n  const mi = EVENT_MONTHS[md[1].toLowerCase()];\n  const day = parseInt(md[2], 10);\n  const yr = parseInt(md[3], 10);\n  if (mi === undefined || yr < 2000 || yr > 2100 || day < 1 || day > 31) return null;\n  const dt = new Date(Date.UTC(yr, mi, day));\n  if (dt.getUTCFullYear() !== yr || dt.getUTCMonth() !== mi || dt.getUTCDate() !== day) return null;\n  return dt.toISOString().slice(0, 10);\n}\n\nfunction formatNodeError(err) {\n  if (!err) return '';\n  if (typeof err === 'string') return err;\n  if (typeof err === 'object') {\n    return err.message || err.description || err.cause?.message || JSON.stringify(err);\n  }\n  return String(err);\n}\n\nconst rssOk = [];\nconst rssFailed = [];\nconst normalized = [];\n\nfor (const src of cfg.sources) {\n  if (!src.enabled) continue;\n  let rawBranch = [];\n  try {\n    rawBranch = $(src.node_name).all();\n  } catch {\n    rawBranch = [];\n  }\n  const branchItems = rawBranch.map((i) => i.json || {});\n\n  const errWrapper = rawBranch.find((i) => i && (i.error || (i.json && i.json.error)));\n  if (errWrapper) {\n    const rawErr = (errWrapper.json && errWrapper.json.error) || errWrapper.error;\n    rssFailed.push(src.id + ': ' + formatNodeError(rawErr).slice(0, 120));\n    continue;\n  }\n\n  const realItems = branchItems.filter((r) => r && (r.title || r.link || r.url || r.guid || r.id));\n  rssOk.push(realItems.length > 0 ? src.id : src.id + ' (0 items)');\n\n  for (const raw of realItems.slice(0, perSourceCap)) {\n    const title = stripHtml(extractText(raw.title), 300);\n    const titleKey = generateTitleKey(title);\n    const rawUrl = extractUrl(raw);\n    const canonicalUrl = canonicalizeUrl(rawUrl) || '';\n    const storyId = canonicalUrl ? sha256Hex(canonicalUrl) : sha256Hex('invalid:' + src.id + ':' + (titleKey || rawUrl));\n    const dateRes = parseDateSafe(raw.isoDate ?? raw.pubDate ?? raw.published ?? raw.updated ?? raw['dc:date']);\n    const rawSummary = extractText(raw.contentSnippet) || extractText(raw.summary) || extractText(raw.description);\n    const rawContent = extractText(raw['content:encoded']) || extractText(raw.content);\n    const summary = stripHtml(rawSummary || rawContent, summaryMaxChars);\n    const contentExcerpt = stripHtml(rawContent || rawSummary, summaryMaxChars);\n    const author = stripHtml(extractText(raw.creator || raw['dc:creator'] || (raw.author && raw.author.name) || raw.author), 120) || null;\n\n    normalized.push({\n      story_id: storyId,\n      source_id: src.id,\n      source_name: src.name,\n      source_type: src.type,\n      title,\n      title_key: titleKey,\n      url: rawUrl,\n      canonical_url: canonicalUrl,\n      published_at: dateRes.iso,\n      published_at_raw: dateRes.raw,\n      date_valid: dateRes.valid,\n      date_error: dateRes.error,\n      event_date: extractEventDate(title + '. ' + summary),\n      summary,\n      content_excerpt: contentExcerpt,\n      author,\n      collected_at: runStartedAt,\n      source_priority: src.priority,\n      duplicate_sources: [],\n      duplicate_count: 0,\n    });\n  }\n}\n\nreturn [{\n  json: {\n    candidate_count_raw: normalized.length,\n    rss_sources_ok: rssOk,\n    rss_sources_failed: rssFailed,\n    items: normalized,\n  },\n}];"
+      }
+    },
+    {
+      "id": "filter_candidates",
+      "name": "Filter Stale & Excluded",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        20
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Initialize Run Context').first().json;\nconst norm = $input.first().json;\nconst policy = cfg.policy;\nconst rubric = cfg.rubric;\nconst nowMs = Date.parse(cfg.run_started_at);\nconst maxHours = policy.collection.freshness_window_hours || 48;\n\nfunction computeFreshness(iso) {\n  const pubMs = Date.parse(iso);\n  const rawHours = (nowMs - pubMs) / (1000 * 60 * 60);\n  const ageHours = Math.max(0, Math.round(rawHours * 100) / 100);\n  if (!Number.isFinite(ageHours) || rawHours > maxHours) {\n    return { age_hours: Number.isFinite(ageHours) ? ageHours : maxHours + 1, freshness_points: 0, is_stale: true };\n  }\n  for (const band of rubric.freshness_bands) {\n    const minOk = band.min_hours_inclusive !== undefined ? ageHours >= band.min_hours_inclusive : (band.min_hours_exclusive !== undefined ? ageHours > band.min_hours_exclusive : true);\n    const maxOk = band.max_hours_inclusive === null ? true : ageHours <= band.max_hours_inclusive;\n    if (minOk && maxOk) return { age_hours: ageHours, freshness_points: band.points, is_stale: !band.eligible };\n  }\n  return { age_hours: ageHours, freshness_points: 0, is_stale: true };\n}\n\nconst kept = [];\nconst dropped = [];\nconst exceptionTerms = policy.deterministic_exclusion_rules.technical_release_exception_terms || [];\n\nfor (const story of (norm.items || [])) {\n  if (!story.title || story.title.trim().length < 4 || !story.canonical_url) {\n    dropped.push({ story_id: story.story_id, reason: 'missing_title_or_url' });\n    continue;\n  }\n  if (!story.date_valid || !story.published_at) {\n    dropped.push({ story_id: story.story_id, reason: story.date_error || 'invalid_date' });\n    continue;\n  }\n  const fresh = computeFreshness(story.published_at);\n  if (fresh.is_stale) {\n    dropped.push({ story_id: story.story_id, reason: 'stale_story' });\n    continue;\n  }\n  const haystack = (story.title + ' ' + story.summary).toLowerCase();\n  const hasTechException = exceptionTerms.some((t) => haystack.includes(t.toLowerCase()));\n  let excludedReason = null;\n  for (const rule of (policy.deterministic_exclusion_rules.hard_exclude_patterns || [])) {\n    if (rule.patterns.some((p) => new RegExp(p, 'i').test(haystack))) {\n      if (rule.allow_technical_release_exception && hasTechException) continue;\n      excludedReason = 'deterministic_exclusion_' + rule.category;\n      break;\n    }\n  }\n  if (excludedReason) {\n    dropped.push({ story_id: story.story_id, reason: excludedReason });\n    continue;\n  }\n  kept.push({ ...story, age_hours: fresh.age_hours, freshness_points_hint: fresh.freshness_points });\n}\n\nreturn [{\n  json: {\n    candidate_count_raw: norm.candidate_count_raw,\n    candidate_count_after_filters: kept.length,\n    rss_sources_ok: norm.rss_sources_ok,\n    rss_sources_failed: norm.rss_sources_failed,\n    filtered_out_sample: dropped.slice(0, 20),\n    items: kept,\n  },\n}];"
+      }
+    },
+    {
+      "id": "dedup_current_run",
+      "name": "Deduplicate Current Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        20
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const state = $input.first().json;\nfunction isStronger(cand, existing) {\n  if (cand.source_priority !== existing.source_priority) return cand.source_priority < existing.source_priority;\n  const cMs = cand.published_at ? Date.parse(cand.published_at) : 0;\n  const eMs = existing.published_at ? Date.parse(existing.published_at) : 0;\n  if (cMs !== eMs) return cMs > eMs;\n  return (cand.summary || '').length > (existing.summary || '').length;\n}\n\nconst byId = new Map();\nlet dupes = 0;\nfor (const raw of (state.items || [])) {\n  const s = { ...raw, duplicate_sources: [...(raw.duplicate_sources || [])] };\n  const ex = byId.get(s.story_id);\n  if (!ex) { byId.set(s.story_id, s); continue; }\n  dupes += 1;\n  if (isStronger(s, ex)) {\n    s.duplicate_sources = Array.from(new Set([...ex.duplicate_sources, ...s.duplicate_sources, ex.source_name])).filter((n) => n !== s.source_name);\n    s.duplicate_count = (ex.duplicate_count || 0) + (s.duplicate_count || 0) + 1;\n    byId.set(s.story_id, s);\n  } else {\n    if (s.source_name !== ex.source_name && !ex.duplicate_sources.includes(s.source_name)) ex.duplicate_sources.push(s.source_name);\n    ex.duplicate_count = (ex.duplicate_count || 0) + (s.duplicate_count || 0) + 1;\n  }\n}\n\nconst byTitle = new Map();\nfor (const s of byId.values()) {\n  const key = s.title_key || s.story_id;\n  const ex = byTitle.get(key);\n  if (!ex) { byTitle.set(key, s); continue; }\n  dupes += 1;\n  if (isStronger(s, ex)) {\n    s.duplicate_sources = Array.from(new Set([...ex.duplicate_sources, ...s.duplicate_sources, ex.source_name])).filter((n) => n !== s.source_name);\n    s.duplicate_count = (ex.duplicate_count || 0) + (s.duplicate_count || 0) + 1;\n    byTitle.set(key, s);\n  } else {\n    if (s.source_name !== ex.source_name && !ex.duplicate_sources.includes(s.source_name)) ex.duplicate_sources.push(s.source_name);\n    ex.duplicate_count = (ex.duplicate_count || 0) + (s.duplicate_count || 0) + 1;\n  }\n}\n\nreturn [{\n  json: {\n    candidate_count_raw: state.candidate_count_raw,\n    candidate_count_after_filters: state.candidate_count_after_filters,\n    current_run_duplicates_removed: dupes,\n    rss_sources_ok: state.rss_sources_ok,\n    rss_sources_failed: state.rss_sources_failed,\n    items: Array.from(byTitle.values()),\n  },\n}];"
+      }
+    },
+    {
+      "id": "sheets_load_recent",
+      "name": "Load Recent Stories",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1780,
+        20
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Initialize Run Context').first().json.google_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Stories"
+        },
+        "filtersUI": {},
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_GOOGLE_SHEETS_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "cross_dedup_shortlist",
+      "name": "Cross-Run Dedup & Shortlist Top 20",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2020,
+        20
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Initialize Run Context').first().json;\nconst dedupState = $('Deduplicate Current Run').first().json;\nconst recentRows = $input.all().map((i) => i.json).filter((r) => r && (r.story_id || r.title || r.title_key));\nconst lookbackDays = cfg.policy.collection.dedup_lookback_days || 30;\nconst cutoffMs = Date.parse(cfg.run_started_at) - lookbackDays * 24 * 60 * 60 * 1000;\n\nconst seenIds = new Set();\nconst seenTitles = new Set();\nfor (const row of recentRows) {\n  const ts = row.created_at || row.published_at;\n  if (ts) {\n    const ms = Date.parse(ts);\n    if (Number.isFinite(ms) && ms < cutoffMs) continue;\n  }\n  if (row.story_id) seenIds.add(String(row.story_id).trim());\n  if (row.title_key) {\n    seenTitles.add(String(row.title_key).trim());\n  } else if (row.title) {\n    const tk = String(row.title).normalize('NFKC').toLowerCase().replace(/['’\"`]/g, '').replace(/[^a-z0-9\\s]+/g, ' ').replace(/\\s+/g, ' ').trim();\n    if (tk) seenTitles.add(tk);\n  }\n}\n\nlet crossDupes = 0;\nconst unique = [];\nfor (const s of (dedupState.items || [])) {\n  if (seenIds.has(s.story_id) || (s.title_key && seenTitles.has(s.title_key))) {\n    crossDupes += 1;\n    continue;\n  }\n  unique.push(s);\n}\n\nconst maxCandidates = cfg.policy.collection.max_candidates_for_ai || 20;\nconst shortlisted = [...unique]\n  .sort((a, b) => {\n    if (a.source_priority !== b.source_priority) return a.source_priority - b.source_priority;\n    const aMs = a.published_at ? Date.parse(a.published_at) : 0;\n    const bMs = b.published_at ? Date.parse(b.published_at) : 0;\n    if (aMs !== bMs) return bMs - aMs;\n    return a.story_id.localeCompare(b.story_id);\n  })\n  .slice(0, maxCandidates);\n\nconst promptCandidates = shortlisted.map((c) => ({\n  story_id: c.story_id,\n  source_id: c.source_id,\n  source_name: c.source_name,\n  source_type: c.source_type,\n  source_url: c.canonical_url,\n  title: c.title,\n  published_at: c.published_at,\n  event_date: c.event_date,\n  age_hours: c.age_hours,\n  freshness_points_hint: c.freshness_points_hint,\n  summary: c.summary,\n  content_excerpt: c.content_excerpt,\n}));\n\nconst geminiRequestBody = shortlisted.length > 0 ? {\n  system_instruction: { parts: [{ text: cfg.system_prompt }] },\n  contents: [{\n    role: 'user',\n    parts: [{\n      text: 'Evaluate the following ' + promptCandidates.length + ' candidate stories for Scaler AI Trend Radar (run_id=' + cfg.run_id + ', run_started_at=' + cfg.run_started_at + '). Return strict JSON matching the schema.\\n\\n' + JSON.stringify({ candidates: promptCandidates }),\n    }],\n  }],\n  generationConfig: {\n    temperature: cfg.policy.gemini.temperature,\n    maxOutputTokens: cfg.policy.gemini.max_output_tokens,\n    responseMimeType: 'application/json',\n    responseSchema: cfg.gemini_response_schema,\n  },\n} : null;\n\nreturn [{\n  json: {\n    candidate_count_raw: dedupState.candidate_count_raw,\n    candidate_count_after_filters: dedupState.candidate_count_after_filters,\n    candidate_count_duplicate: (dedupState.current_run_duplicates_removed || 0) + crossDupes,\n    candidate_count_ai_evaluated: shortlisted.length,\n    rss_sources_ok: dedupState.rss_sources_ok,\n    rss_sources_failed: dedupState.rss_sources_failed,\n    has_candidates: shortlisted.length > 0,\n    shortlisted_candidates: shortlisted,\n    gemini_request_body: geminiRequestBody,\n  },\n}];"
+      }
+    },
+    {
+      "id": "if_has_candidates",
+      "name": "IF Has Candidates?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2260,
+        20
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cond_has_candidates",
+              "leftValue": "={{ $json.has_candidates }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "build_empty_run_log",
+      "name": "Format No-Candidates Run_Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2520,
+        260
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Initialize Run Context').first().json;\nconst shortlist = $('Cross-Run Dedup & Shortlist Top 20').first().json;\nconst allFeedsFailed = (shortlist.rss_sources_ok || []).length === 0 && (shortlist.rss_sources_failed || []).length > 0;\n\nreturn [{\n  json: {\n    run_id: cfg.run_id,\n    run_started_at: cfg.run_started_at,\n    run_finished_at: new Date().toISOString(),\n    trigger_type: cfg.trigger_type,\n    candidate_count_raw: shortlist.candidate_count_raw || 0,\n    candidate_count_after_filters: shortlist.candidate_count_after_filters || 0,\n    candidate_count_duplicate: shortlist.candidate_count_duplicate || 0,\n    candidate_count_ai_evaluated: 0,\n    selected_count: 0,\n    rejected_count: 0,\n    rss_sources_ok: (shortlist.rss_sources_ok || []).join(', '),\n    rss_sources_failed: (shortlist.rss_sources_failed || []).join('; '),\n    model_id: cfg.cost_config.model_id,\n    input_tokens: 0,\n    output_tokens: 0,\n    estimated_cost_usd: 0,\n    workflow_status: allFeedsFailed ? 'failed_all_rss_sources' : 'completed_no_candidates',\n    error_summary: allFeedsFailed ? 'All enabled RSS sources failed to fetch' : 'No eligible candidates after freshness, filter, and deduplication checks',\n  },\n}];"
+      }
+    },
+    {
+      "id": "append_empty_run_log",
+      "name": "Append No-Candidates Run_Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2760,
+        260
+      ],
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Initialize Run Context').first().json.google_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Run_Log"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt",
+          "useAppend": true
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_GOOGLE_SHEETS_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "call_gemini",
+      "name": "Call Gemini 3.5 Flash-Lite",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2520,
+        -60
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Initialize Run Context').first().json.policy.gemini.endpoint }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $('Cross-Run Dedup & Shortlist Top 20').first().json.gemini_request_body }}",
+        "options": {
+          "timeout": 45000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "CONFIGURE_GEMINI_HEADER_AUTH",
+          "name": "Gemini API Key (x-goog-api-key)"
+        }
+      }
+    },
+    {
+      "id": "validate_gemini",
+      "name": "Validate Gemini Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2760,
+        -140
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Initialize Run Context').first().json;\nconst shortlist = $('Cross-Run Dedup & Shortlist Top 20').first().json;\nconst submitted = shortlist.shortlisted_candidates || [];\nconst priorIn = 0;\nconst priorOut = 0;\nconst resp = $input.first().json || {};\nconst usage = resp.usageMetadata || {};\nconst inTokens = priorIn + (Number(usage.promptTokenCount) || 0);\nconst outTokens = priorOut + (Number(usage.candidatesTokenCount) || 0);\nconst parts = Array.isArray(resp.candidates?.[0]?.content?.parts) ? resp.candidates[0].content.parts : [];\nconst rawText = parts.filter((p) => p && !p.thought && typeof p.text === 'string').map((p) => p.text).join('');\n\nconst VALID_TOPICS = new Set([\n  'foundation_models', 'ai_developer_tools', 'open_source_ai', 'ai_engineering',\n  'ml_infrastructure', 'applied_research', 'ai_security_reliability',\n  'funding_or_finance', 'acquisition_or_corporate', 'financial_market_news',\n  'promotional_event', 'generic_opinion', 'off_topic', 'insufficient_evidence',\n]);\nconst HARD_EXCLUDED = new Set(['funding_or_finance', 'acquisition_or_corporate', 'financial_market_news', 'promotional_event', 'generic_opinion', 'off_topic', 'insufficient_evidence']);\nconst rubricMax = Object.fromEntries(cfg.rubric.criteria.map((c) => [c.key, c.max_score]));\nconst submittedMap = new Map(submitted.map((c) => [c.story_id, c]));\nconst errors = [];\nlet parsed = null;\n\nif (typeof rawText !== 'string' || !rawText.trim()) {\n  errors.push('empty_model_response');\n} else {\n  try {\n    parsed = JSON.parse(rawText);\n  } catch {\n    errors.push('invalid_json');\n  }\n}\n\nif (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {\n  const evals = Array.isArray(parsed.evaluations) ? parsed.evaluations : null;\n  const sel = Array.isArray(parsed.selected_stories) ? parsed.selected_stories : null;\n  const agg = parsed.aggregate_summary && typeof parsed.aggregate_summary === 'object' ? parsed.aggregate_summary : null;\n  if (!evals) errors.push('missing_evaluations');\n  if (!sel) errors.push('missing_selected_stories');\n  if (!agg) errors.push('missing_aggregate_summary');\n\n  if (evals && sel && agg) {\n    if (evals.length !== submitted.length) errors.push('evaluation_count_mismatch');\n    if (sel.length > cfg.policy.selection.max_selected_stories) errors.push('too_many_selected');\n    const seen = new Set();\n    const evalMap = new Map();\n    let selCount = 0;\n    let rejCount = 0;\n\n    for (const ev of evals) {\n      if (!ev || typeof ev !== 'object' || !submittedMap.has(ev.story_id) || seen.has(ev.story_id)) {\n        errors.push('unknown_or_duplicate_story_id:' + String(ev && ev.story_id));\n        continue;\n      }\n      seen.add(ev.story_id);\n      evalMap.set(ev.story_id, ev);\n      const sb = ev.score_breakdown || {};\n      let sum = 0;\n      for (const [k, max] of Object.entries(rubricMax)) {\n        if (!Number.isInteger(sb[k]) || sb[k] < 0 || sb[k] > max) errors.push('invalid_score_component:' + k);\n        else sum += sb[k];\n      }\n      if (!Number.isInteger(ev.total_score) || ev.total_score < 0 || ev.total_score > 100) errors.push('invalid_total_score');\n      else if (Math.abs(sum - ev.total_score) > (cfg.rubric.score_sum_tolerance || 0)) errors.push('score_sum_mismatch');\n      if (typeof ev.topic_category !== 'string' || !VALID_TOPICS.has(ev.topic_category)) errors.push('invalid_topic_category:' + String(ev.topic_category));\n      if (typeof ev.audience_relevance_reason !== 'string' || !ev.audience_relevance_reason.trim()) errors.push('missing_audience_relevance_reason');\n      if (typeof ev.technical_significance !== 'string' || !ev.technical_significance.trim()) errors.push('missing_technical_significance');\n      if (typeof ev.evidence_limitations !== 'string' || !ev.evidence_limitations.trim()) errors.push('missing_evidence_limitations');\n      if (typeof ev.published_at !== 'string' || !ev.published_at.trim()) errors.push('missing_published_at');\n\n      if (ev.decision === 'selected') {\n        selCount += 1;\n        if (ev.total_score < cfg.policy.selection.min_selection_score) errors.push('score_below_threshold:' + ev.story_id);\n        if (HARD_EXCLUDED.has(ev.topic_category)) errors.push('excluded_topic_selected:' + ev.story_id);\n        if (!ev.selection_reason || !String(ev.selection_reason).trim()) errors.push('missing_selection_reason');\n      } else if (ev.decision === 'rejected') {\n        rejCount += 1;\n        if (!ev.rejection_reason || !String(ev.rejection_reason).trim()) errors.push('missing_rejection_reason');\n      } else {\n        errors.push('invalid_decision');\n      }\n    }\n\n    for (const c of submitted) {\n      if (!seen.has(c.story_id)) errors.push('missing_candidate_evaluation:' + c.story_id);\n    }\n\n    const seenSel = new Set();\n    for (const item of sel) {\n      if (!item || !submittedMap.has(item.story_id) || seenSel.has(item.story_id)) {\n        errors.push('invalid_selected_story_id');\n        continue;\n      }\n      seenSel.add(item.story_id);\n      const ev = evalMap.get(item.story_id);\n      if (!ev || ev.decision !== 'selected') errors.push('selection_decision_mismatch');\n      const cand = submittedMap.get(item.story_id);\n      if (!item.source_url || (item.source_url !== cand.canonical_url && item.source_url !== cand.url)) errors.push('invalid_or_mismatched_source_url');\n      for (const f of ['short_summary', 'why_scaler_should_post', 'linkedin_hook', 'instagram_caption', 'creative_idea']) {\n        if (!item[f] || !String(item[f]).trim()) errors.push('empty_field:' + f);\n      }\n    }\n\n    if (sel.length !== selCount) errors.push('selected_count_mismatch');\n    if (agg.total_candidates !== submitted.length || agg.selected_count !== selCount || agg.rejected_count !== rejCount) {\n      errors.push('aggregate_summary_mismatch');\n    }\n  }\n} else if (errors.length === 0) {\n  errors.push('invalid_root_object');\n}\n\nconst valid = errors.length === 0;\nconst repairRequestBody = !valid ? {\n  system_instruction: { parts: [{ text: cfg.system_prompt }] },\n  contents: [{\n    role: 'user',\n    parts: [{\n      text: 'Your previous JSON response failed schema/editorial validation with these errors: ' + errors.join('; ') + '. Repair the JSON so it strictly matches the submitted candidate story_ids, integer score sums, and all required fields. Return JSON only.\\n\\nSubmitted candidates:\\n' + JSON.stringify(submitted.map((c) => ({ story_id: c.story_id, source_id: c.source_id, source_url: c.canonical_url, title: c.title, published_at: c.published_at, age_hours: c.age_hours, freshness_points_hint: c.freshness_points_hint, summary: c.summary }))) + '\\n\\nInvalid response to repair:\\n' + String(rawText).slice(0, 16000),\n    }],\n  }],\n  generationConfig: {\n    temperature: 0.1,\n    maxOutputTokens: cfg.policy.gemini.max_output_tokens,\n    responseMimeType: 'application/json',\n    responseSchema: cfg.gemini_response_schema,\n  },\n} : null;\n\nreturn [{\n  json: {\n    valid,\n    validation_errors: errors,\n    parsed,\n    input_tokens: inTokens,\n    output_tokens: outTokens,\n    repair_request_body: repairRequestBody,\n  },\n}];"
+      }
+    },
+    {
+      "id": "if_gemini_valid",
+      "name": "IF Gemini Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3000,
+        -140
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cond_gemini_valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "repair_gemini",
+      "name": "Repair Gemini Response",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        3240,
+        80
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Initialize Run Context').first().json.policy.gemini.endpoint }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $('Validate Gemini Response').first().json.repair_request_body }}",
+        "options": {
+          "timeout": 45000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "CONFIGURE_GEMINI_HEADER_AUTH",
+          "name": "Gemini API Key (x-goog-api-key)"
+        }
+      }
+    },
+    {
+      "id": "validate_repaired",
+      "name": "Validate Repaired Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3480,
+        80
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Initialize Run Context').first().json;\nconst shortlist = $('Cross-Run Dedup & Shortlist Top 20').first().json;\nconst submitted = shortlist.shortlisted_candidates || [];\nconst prev = $('Validate Gemini Response').first().json;\nconst priorIn = prev.input_tokens || 0;\nconst priorOut = prev.output_tokens || 0;\nconst resp = $input.first().json || {};\nconst usage = resp.usageMetadata || {};\nconst inTokens = priorIn + (Number(usage.promptTokenCount) || 0);\nconst outTokens = priorOut + (Number(usage.candidatesTokenCount) || 0);\nconst parts = Array.isArray(resp.candidates?.[0]?.content?.parts) ? resp.candidates[0].content.parts : [];\nconst rawText = parts.filter((p) => p && !p.thought && typeof p.text === 'string').map((p) => p.text).join('');\n\nconst VALID_TOPICS = new Set([\n  'foundation_models', 'ai_developer_tools', 'open_source_ai', 'ai_engineering',\n  'ml_infrastructure', 'applied_research', 'ai_security_reliability',\n  'funding_or_finance', 'acquisition_or_corporate', 'financial_market_news',\n  'promotional_event', 'generic_opinion', 'off_topic', 'insufficient_evidence',\n]);\nconst HARD_EXCLUDED = new Set(['funding_or_finance', 'acquisition_or_corporate', 'financial_market_news', 'promotional_event', 'generic_opinion', 'off_topic', 'insufficient_evidence']);\nconst rubricMax = Object.fromEntries(cfg.rubric.criteria.map((c) => [c.key, c.max_score]));\nconst submittedMap = new Map(submitted.map((c) => [c.story_id, c]));\nconst errors = [];\nlet parsed = null;\n\nif (typeof rawText !== 'string' || !rawText.trim()) {\n  errors.push('empty_model_response');\n} else {\n  try {\n    parsed = JSON.parse(rawText);\n  } catch {\n    errors.push('invalid_json');\n  }\n}\n\nif (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {\n  const evals = Array.isArray(parsed.evaluations) ? parsed.evaluations : null;\n  const sel = Array.isArray(parsed.selected_stories) ? parsed.selected_stories : null;\n  const agg = parsed.aggregate_summary && typeof parsed.aggregate_summary === 'object' ? parsed.aggregate_summary : null;\n  if (!evals) errors.push('missing_evaluations');\n  if (!sel) errors.push('missing_selected_stories');\n  if (!agg) errors.push('missing_aggregate_summary');\n\n  if (evals && sel && agg) {\n    if (evals.length !== submitted.length) errors.push('evaluation_count_mismatch');\n    if (sel.length > cfg.policy.selection.max_selected_stories) errors.push('too_many_selected');\n    const seen = new Set();\n    const evalMap = new Map();\n    let selCount = 0;\n    let rejCount = 0;\n\n    for (const ev of evals) {\n      if (!ev || typeof ev !== 'object' || !submittedMap.has(ev.story_id) || seen.has(ev.story_id)) {\n        errors.push('unknown_or_duplicate_story_id:' + String(ev && ev.story_id));\n        continue;\n      }\n      seen.add(ev.story_id);\n      evalMap.set(ev.story_id, ev);\n      const sb = ev.score_breakdown || {};\n      let sum = 0;\n      for (const [k, max] of Object.entries(rubricMax)) {\n        if (!Number.isInteger(sb[k]) || sb[k] < 0 || sb[k] > max) errors.push('invalid_score_component:' + k);\n        else sum += sb[k];\n      }\n      if (!Number.isInteger(ev.total_score) || ev.total_score < 0 || ev.total_score > 100) errors.push('invalid_total_score');\n      else if (Math.abs(sum - ev.total_score) > (cfg.rubric.score_sum_tolerance || 0)) errors.push('score_sum_mismatch');\n      if (typeof ev.topic_category !== 'string' || !VALID_TOPICS.has(ev.topic_category)) errors.push('invalid_topic_category:' + String(ev.topic_category));\n      if (typeof ev.audience_relevance_reason !== 'string' || !ev.audience_relevance_reason.trim()) errors.push('missing_audience_relevance_reason');\n      if (typeof ev.technical_significance !== 'string' || !ev.technical_significance.trim()) errors.push('missing_technical_significance');\n      if (typeof ev.evidence_limitations !== 'string' || !ev.evidence_limitations.trim()) errors.push('missing_evidence_limitations');\n      if (typeof ev.published_at !== 'string' || !ev.published_at.trim()) errors.push('missing_published_at');\n\n      if (ev.decision === 'selected') {\n        selCount += 1;\n        if (ev.total_score < cfg.policy.selection.min_selection_score) errors.push('score_below_threshold:' + ev.story_id);\n        if (HARD_EXCLUDED.has(ev.topic_category)) errors.push('excluded_topic_selected:' + ev.story_id);\n        if (!ev.selection_reason || !String(ev.selection_reason).trim()) errors.push('missing_selection_reason');\n      } else if (ev.decision === 'rejected') {\n        rejCount += 1;\n        if (!ev.rejection_reason || !String(ev.rejection_reason).trim()) errors.push('missing_rejection_reason');\n      } else {\n        errors.push('invalid_decision');\n      }\n    }\n\n    for (const c of submitted) {\n      if (!seen.has(c.story_id)) errors.push('missing_candidate_evaluation:' + c.story_id);\n    }\n\n    const seenSel = new Set();\n    for (const item of sel) {\n      if (!item || !submittedMap.has(item.story_id) || seenSel.has(item.story_id)) {\n        errors.push('invalid_selected_story_id');\n        continue;\n      }\n      seenSel.add(item.story_id);\n      const ev = evalMap.get(item.story_id);\n      if (!ev || ev.decision !== 'selected') errors.push('selection_decision_mismatch');\n      const cand = submittedMap.get(item.story_id);\n      if (!item.source_url || (item.source_url !== cand.canonical_url && item.source_url !== cand.url)) errors.push('invalid_or_mismatched_source_url');\n      for (const f of ['short_summary', 'why_scaler_should_post', 'linkedin_hook', 'instagram_caption', 'creative_idea']) {\n        if (!item[f] || !String(item[f]).trim()) errors.push('empty_field:' + f);\n      }\n    }\n\n    if (sel.length !== selCount) errors.push('selected_count_mismatch');\n    if (agg.total_candidates !== submitted.length || agg.selected_count !== selCount || agg.rejected_count !== rejCount) {\n      errors.push('aggregate_summary_mismatch');\n    }\n  }\n} else if (errors.length === 0) {\n  errors.push('invalid_root_object');\n}\n\nconst valid = errors.length === 0;\nconst repairRequestBody = !valid ? {\n  system_instruction: { parts: [{ text: cfg.system_prompt }] },\n  contents: [{\n    role: 'user',\n    parts: [{\n      text: 'Your previous JSON response failed schema/editorial validation with these errors: ' + errors.join('; ') + '. Repair the JSON so it strictly matches the submitted candidate story_ids, integer score sums, and all required fields. Return JSON only.\\n\\nSubmitted candidates:\\n' + JSON.stringify(submitted.map((c) => ({ story_id: c.story_id, source_id: c.source_id, source_url: c.canonical_url, title: c.title, published_at: c.published_at, age_hours: c.age_hours, freshness_points_hint: c.freshness_points_hint, summary: c.summary }))) + '\\n\\nInvalid response to repair:\\n' + String(rawText).slice(0, 16000),\n    }],\n  }],\n  generationConfig: {\n    temperature: 0.1,\n    maxOutputTokens: cfg.policy.gemini.max_output_tokens,\n    responseMimeType: 'application/json',\n    responseSchema: cfg.gemini_response_schema,\n  },\n} : null;\n\nreturn [{\n  json: {\n    valid,\n    validation_errors: errors,\n    parsed,\n    input_tokens: inTokens,\n    output_tokens: outTokens,\n    repair_request_body: repairRequestBody,\n  },\n}];"
+      }
+    },
+    {
+      "id": "if_repaired_valid",
+      "name": "IF Repaired Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        3720,
+        80
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cond_repaired_valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "noop_converge_eval",
+      "name": "Converge Valid Evaluation",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3960,
+        -140
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "prepare_stories_rows",
+      "name": "Prepare Stories Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4200,
+        -140
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Initialize Run Context').first().json;\nconst shortlist = $('Cross-Run Dedup & Shortlist Top 20').first().json;\nconst evalState = $('Converge Valid Evaluation').first().json;\nconst parsed = evalState.parsed;\nconst createdAt = new Date().toISOString();\n\nconst candById = new Map((shortlist.shortlisted_candidates || []).map((c) => [c.story_id, c]));\nconst selById = new Map((parsed.selected_stories || []).map((s) => [s.story_id, s]));\n\nreturn (parsed.evaluations || []).map((ev) => {\n  const cand = candById.get(ev.story_id) || {};\n  const sel = selById.get(ev.story_id) || null;\n  const isSelected = ev.decision === 'selected' && Boolean(sel);\n  return {\n    json: {\n      story_id: ev.story_id,\n      run_id: cfg.run_id,\n      title: cand.title || '',\n      source_id: cand.source_id || '',\n      source_name: cand.source_name || '',\n      published_at: ev.published_at || cand.published_at || '',\n      event_date: ev.event_date === null || ev.event_date === undefined ? '' : String(ev.event_date),\n      source_url: (sel && sel.source_url) || cand.canonical_url || cand.url || '',\n      topic_category: ev.topic_category || '',\n      total_score: ev.total_score,\n      score_breakdown_json: JSON.stringify(ev.score_breakdown || {}),\n      decision: ev.decision,\n      decision_reason: isSelected ? (ev.selection_reason || '') : (ev.rejection_reason || ''),\n      evidence_limitations: ev.evidence_limitations || '',\n      short_summary: sel ? sel.short_summary : '',\n      why_scaler_should_post: sel ? sel.why_scaler_should_post : '',\n      linkedin_hook: sel ? sel.linkedin_hook : '',\n      instagram_caption: sel ? sel.instagram_caption : '',\n      creative_idea: sel ? sel.creative_idea : '',\n      approval_status: isSelected ? 'pending' : 'rejected',\n      approved_by: '',\n      decision_at: '',\n      slack_channel_id: '',\n      slack_message_ts: '',\n      created_at: createdAt,\n    },\n  };\n});"
+      }
+    },
+    {
+      "id": "append_stories",
+      "name": "Append Stories to Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        4440,
+        -140
+      ],
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Initialize Run Context').first().json.google_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Stories"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt",
+          "useAppend": true
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_GOOGLE_SHEETS_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "build_slack_cards",
+      "name": "Build Selected Slack Cards",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4680,
+        -140
+      ],
+      "executeOnce": true,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Initialize Run Context').first().json;\nconst shortlist = $('Cross-Run Dedup & Shortlist Top 20').first().json;\nconst evalState = $('Converge Valid Evaluation').first().json;\nconst parsed = evalState.parsed;\n\nconst candById = new Map((shortlist.shortlisted_candidates || []).map((c) => [c.story_id, c]));\nconst evalById = new Map((parsed.evaluations || []).map((e) => [e.story_id, e]));\nconst selected = (parsed.selected_stories || []).slice(0, cfg.policy.selection.max_selected_stories || 3);\n\nif (selected.length === 0) {\n  return [{ json: { _skip_slack: true } }];\n}\n\nfunction trunc(txt, max) {\n  const s = String(txt || '').trim();\n  return s.length > max ? s.slice(0, max - 3).trimEnd() + '...' : s;\n}\n\nreturn selected.map((sel) => {\n  const cand = candById.get(sel.story_id) || {};\n  const ev = evalById.get(sel.story_id) || {};\n  const pubDisplay = cand.published_at ? cand.published_at.slice(0, 16).replace('T', ' ') + ' UTC' : 'Unknown';\n  const reason = ev.selection_reason || ev.technical_significance || '';\n\n  const approveVal = JSON.stringify({ story_id: sel.story_id, run_id: cfg.run_id, decision: 'approved' });\n  const rejectVal = JSON.stringify({ story_id: sel.story_id, run_id: cfg.run_id, decision: 'rejected' });\n\n  const blocks = [\n    { type: 'header', text: { type: 'plain_text', text: trunc(cand.title || 'AI Trend Candidate', 150), emoji: false } },\n    { type: 'context', elements: [{ type: 'mrkdwn', text: '*Source:* ' + (cand.source_name || '') + '  |  *Published:* ' + pubDisplay + '  |  *Score:* ' + ev.total_score + '/100  |  *Category:* `' + ev.topic_category + '`' }] },\n    { type: 'section', text: { type: 'mrkdwn', text: '*Summary*\\n' + trunc(sel.short_summary, 700) } },\n    { type: 'section', text: { type: 'mrkdwn', text: '*Selection Reason & Technical Significance*\\n' + trunc(reason, 500) + '\\n\\n*Why This Matters to Scaler\\'s Audience*\\n' + trunc(sel.why_scaler_should_post, 500) } },\n    { type: 'section', text: { type: 'mrkdwn', text: '*LinkedIn Hook*\\n' + trunc(sel.linkedin_hook, 500) } },\n    { type: 'section', text: { type: 'mrkdwn', text: '*Instagram Caption*\\n' + trunc(sel.instagram_caption, 650) } },\n    { type: 'section', text: { type: 'mrkdwn', text: '*Creative Idea*\\n' + trunc(sel.creative_idea, 500) + '\\n\\n*Source Link:* <' + sel.source_url + '|Read original source>' } },\n    { type: 'context', elements: [{ type: 'mrkdwn', text: 'Run ID: `' + cfg.run_id + '`  |  Story ID: `' + sel.story_id.slice(0, 12) + '...`' }] },\n    {\n      type: 'actions',\n      block_id: 'trend_radar_decision_' + sel.story_id.slice(0, 16),\n      elements: [\n        { type: 'button', text: { type: 'plain_text', text: 'Approve', emoji: false }, style: 'primary', action_id: 'trend_radar_approve', value: approveVal },\n        { type: 'button', text: { type: 'plain_text', text: 'Reject', emoji: false }, style: 'danger', action_id: 'trend_radar_reject', value: rejectVal },\n      ],\n    },\n  ];\n\n  return {\n    json: {\n      _skip_slack: false,\n      story_id: sel.story_id,\n      slack_request_body: {\n        channel: cfg.slack_channel_id,\n        text: 'Scaler AI Trend Radar candidate (' + ev.total_score + '/100): ' + (cand.title || ''),\n        unfurl_links: false,\n        blocks,\n      },\n    },\n  };\n});"
+      }
+    },
+    {
+      "id": "if_any_selected",
+      "name": "IF Any Selected Stories?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4920,
+        -140
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cond_any_selected",
+              "leftValue": "={{ !$json._skip_slack }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "post_slack_card",
+      "name": "Post Slack Approval Card",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        5160,
+        -240
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "slackApi",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.slack_request_body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "CONFIGURE_SLACK_API_CREDENTIAL",
+          "name": "Slack Bot API"
+        }
+      }
+    },
+    {
+      "id": "prepare_slack_ok_status",
+      "name": "Prepare Slack OK Metadata",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5400,
+        -320
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "const resp = $input.item.json || {};\nlet storyId = '';\nconst blocks = Array.isArray(resp.message && resp.message.blocks) ? resp.message.blocks : [];\nconst actionsBlk = blocks.find((b) => b && b.type === 'actions' && Array.isArray(b.elements));\nif (actionsBlk && actionsBlk.elements[0] && typeof actionsBlk.elements[0].value === 'string') {\n  try {\n    const valObj = JSON.parse(actionsBlk.elements[0].value);\n    if (valObj && typeof valObj.story_id === 'string') storyId = valObj.story_id;\n  } catch {}\n}\nif (!storyId) {\n  try {\n    storyId = $('Build Selected Slack Cards').item.json.story_id || '';\n  } catch {}\n}\nconst ok = resp.ok === true && Boolean(resp.ts);\nreturn {\n  json: {\n    story_id: storyId,\n    approval_status: ok ? 'pending' : 'error',\n    slack_channel_id: ok ? String(resp.channel || '') : '',\n    slack_message_ts: ok ? String(resp.ts || '') : '',\n  },\n};"
+      }
+    },
+    {
+      "id": "prepare_slack_err_status",
+      "name": "Prepare Slack Error Metadata",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5400,
+        -140
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cards = $('Build Selected Slack Cards').all();\nreturn $input.all().map((item, idx) => {\n  const j = item.json || {};\n  let storyId = typeof j.story_id === 'string' ? j.story_id : '';\n  if (!storyId) {\n    const rawPaired = Array.isArray(item.pairedItem) ? item.pairedItem[0] : item.pairedItem;\n    const pairedIdx = (rawPaired && typeof rawPaired.item === 'number') ? rawPaired.item : idx;\n    const card = cards[pairedIdx] ? cards[pairedIdx].json : {};\n    storyId = card.story_id || '';\n  }\n  return {\n    json: {\n      story_id: storyId,\n      approval_status: 'error',\n      slack_channel_id: '',\n      slack_message_ts: '',\n    },\n  };\n});"
+      }
+    },
+    {
+      "id": "noop_converge_slack",
+      "name": "Converge Slack Outcomes",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        5640,
+        -240
+      ],
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 2
+      }
+    },
+    {
+      "id": "update_stories_slack",
+      "name": "Update Stories Slack Metadata",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        5880,
+        -240
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Initialize Run Context').first().json.google_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Stories"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "story_id"
+          ],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_GOOGLE_SHEETS_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "noop_before_run_log",
+      "name": "Converge Before Run_Log",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        6120,
+        -140
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "build_final_run_log",
+      "name": "Build Final Run_Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6360,
+        -140
+      ],
+      "executeOnce": true,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Initialize Run Context').first().json;\nconst shortlist = $('Cross-Run Dedup & Shortlist Top 20').first().json;\nconst evalState = $('Converge Valid Evaluation').first().json;\nconst parsed = evalState.parsed || {};\nconst agg = parsed.aggregate_summary || {};\nconst rates = cfg.cost_config.rates_per_1m_tokens[cfg.cost_config.active_tier || 'global'];\n\nconst inTok = Number(evalState.input_tokens || 0);\nconst outTok = Number(evalState.output_tokens || 0);\nconst costUsd = Number(((inTok / 1000000) * rates.input_usd + (outTok / 1000000) * rates.output_usd).toFixed(6));\n\nlet slackErrors = [];\ntry {\n  slackErrors = $('Converge Slack Outcomes').all().map((i) => i.json).filter((r) => r && r.approval_status === 'error');\n} catch {\n  slackErrors = [];\n}\nconst sheetUpdateErrors = $input.all().map((i) => i.json).filter((r) => r && r.error);\nlet status = 'completed';\nlet errSummary = '';\nif (slackErrors.length > 0 && sheetUpdateErrors.length > 0) {\n  status = 'completed_with_slack_errors';\n  errSummary = 'Slack post failed for ' + slackErrors.length + ' card(s); Sheets Slack metadata update also errored';\n} else if (slackErrors.length > 0) {\n  status = 'completed_with_slack_errors';\n  errSummary = 'Slack post failed for ' + slackErrors.length + ' card(s)';\n} else if (sheetUpdateErrors.length > 0) {\n  status = 'completed_with_sheet_update_errors';\n  errSummary = 'Failed updating Slack metadata in Stories sheet';\n}\n\nreturn [{\n  json: {\n    run_id: cfg.run_id,\n    run_started_at: cfg.run_started_at,\n    run_finished_at: new Date().toISOString(),\n    trigger_type: cfg.trigger_type,\n    candidate_count_raw: shortlist.candidate_count_raw || 0,\n    candidate_count_after_filters: shortlist.candidate_count_after_filters || 0,\n    candidate_count_duplicate: shortlist.candidate_count_duplicate || 0,\n    candidate_count_ai_evaluated: shortlist.candidate_count_ai_evaluated || 0,\n    selected_count: Number(agg.selected_count || 0),\n    rejected_count: Number(agg.rejected_count || 0),\n    rss_sources_ok: (shortlist.rss_sources_ok || []).join(', '),\n    rss_sources_failed: (shortlist.rss_sources_failed || []).join('; '),\n    model_id: cfg.cost_config.model_id,\n    input_tokens: inTok,\n    output_tokens: outTok,\n    estimated_cost_usd: costUsd,\n    workflow_status: status,\n    error_summary: errSummary,\n  },\n}];"
+      }
+    },
+    {
+      "id": "append_final_run_log",
+      "name": "Append Final Run_Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        6600,
+        -140
+      ],
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Initialize Run Context').first().json.google_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Run_Log"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt",
+          "useAppend": true
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_GOOGLE_SHEETS_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "build_error_run_log",
+      "name": "Build Error Run_Log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3960,
+        420
+      ],
+      "executeOnce": true,
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const cfg = $('Initialize Run Context').first().json;\nlet shortlist = {};\ntry { shortlist = $('Cross-Run Dedup & Shortlist Top 20').first().json; } catch {}\nlet rssState = {};\ntry { rssState = $('Normalize Feed Items').first().json; } catch {}\nlet valState = {};\ntry { valState = $('Validate Repaired Response').first().json; } catch {\n  try { valState = $('Validate Gemini Response').first().json; } catch {}\n}\n\nconst errWrapper = $input.first() || {};\nconst errItem = errWrapper.json || {};\nconst errObj = errItem.error || errWrapper.error;\nconst errText =\n  (typeof errObj === 'string' && errObj) ||\n  errObj?.message ||\n  errObj?.description ||\n  errObj?.cause?.message ||\n  errItem.details?.description ||\n  errItem.message ||\n  errItem.description ||\n  (errObj && typeof errObj === 'object' ? JSON.stringify(errObj) : '') ||\n  (Array.isArray(valState.validation_errors) && valState.validation_errors.length ? ('Validation failed after repair: ' + valState.validation_errors.join(', ')) : 'Workflow step failed');\nconst rawErr = errText;\nconst sanitizedErr = String(rawErr).replace(/(AIza[0-9A-Za-z_-]{20,}|xoxb-[0-9A-Za-z-]+|ya29\\.[0-9A-Za-z_-]+)/g, '[REDACTED]').slice(0, 300);\n\nconst rates = cfg.cost_config.rates_per_1m_tokens[cfg.cost_config.active_tier || 'global'];\nconst inTok = Number(valState.input_tokens || 0);\nconst outTok = Number(valState.output_tokens || 0);\nconst costUsd = Number(((inTok / 1000000) * rates.input_usd + (outTok / 1000000) * rates.output_usd).toFixed(6));\n\nreturn [{\n  json: {\n    run_id: cfg.run_id,\n    run_started_at: cfg.run_started_at,\n    run_finished_at: new Date().toISOString(),\n    trigger_type: cfg.trigger_type,\n    candidate_count_raw: shortlist.candidate_count_raw ?? rssState.candidate_count_raw ?? 0,\n    candidate_count_after_filters: shortlist.candidate_count_after_filters ?? 0,\n    candidate_count_duplicate: shortlist.candidate_count_duplicate ?? 0,\n    candidate_count_ai_evaluated: shortlist.candidate_count_ai_evaluated ?? 0,\n    selected_count: 0,\n    rejected_count: 0,\n    rss_sources_ok: ((shortlist.rss_sources_ok || rssState.rss_sources_ok) || []).join(', '),\n    rss_sources_failed: ((shortlist.rss_sources_failed || rssState.rss_sources_failed) || []).join('; '),\n    model_id: cfg.cost_config.model_id,\n    input_tokens: inTok,\n    output_tokens: outTok,\n    estimated_cost_usd: costUsd,\n    workflow_status: 'failed',\n    error_summary: sanitizedErr,\n  },\n}];"
+      }
+    },
+    {
+      "id": "append_error_run_log",
+      "name": "Append Error Run_Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        4200,
+        420
+      ],
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Initialize Run Context').first().json.google_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Run_Log"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt",
+          "useAppend": true
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_GOOGLE_SHEETS_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily 08:30 IST Schedule": {
+      "main": [
+        [
+          {
+            "node": "Initialize Run Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test Trigger": {
+      "main": [
+        [
+          {
+            "node": "Initialize Run Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Initialize Run Context": {
+      "main": [
+        [
+          {
+            "node": "RSS OpenAI News",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "RSS Google DeepMind",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "RSS Hugging Face Blog",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "RSS AWS ML Blog",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "RSS NVIDIA Blog",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "RSS arXiv cs.AI",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "RSS Simon Willison",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge All 7 Feeds": {
+      "main": [
+        [
+          {
+            "node": "Normalize Feed Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Feed Items": {
+      "main": [
+        [
+          {
+            "node": "Filter Stale & Excluded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Stale & Excluded": {
+      "main": [
+        [
+          {
+            "node": "Deduplicate Current Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deduplicate Current Run": {
+      "main": [
+        [
+          {
+            "node": "Load Recent Stories",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Recent Stories": {
+      "main": [
+        [
+          {
+            "node": "Cross-Run Dedup & Shortlist Top 20",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Run_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cross-Run Dedup & Shortlist Top 20": {
+      "main": [
+        [
+          {
+            "node": "IF Has Candidates?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Candidates?": {
+      "main": [
+        [
+          {
+            "node": "Call Gemini 3.5 Flash-Lite",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format No-Candidates Run_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format No-Candidates Run_Log": {
+      "main": [
+        [
+          {
+            "node": "Append No-Candidates Run_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Gemini 3.5 Flash-Lite": {
+      "main": [
+        [
+          {
+            "node": "Validate Gemini Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Run_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Gemini Response": {
+      "main": [
+        [
+          {
+            "node": "IF Gemini Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Gemini Valid?": {
+      "main": [
+        [
+          {
+            "node": "Converge Valid Evaluation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Repair Gemini Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Repair Gemini Response": {
+      "main": [
+        [
+          {
+            "node": "Validate Repaired Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Run_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Repaired Response": {
+      "main": [
+        [
+          {
+            "node": "IF Repaired Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Repaired Valid?": {
+      "main": [
+        [
+          {
+            "node": "Converge Valid Evaluation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Run_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Converge Valid Evaluation": {
+      "main": [
+        [
+          {
+            "node": "Prepare Stories Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Stories Rows": {
+      "main": [
+        [
+          {
+            "node": "Append Stories to Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Stories to Sheet": {
+      "main": [
+        [
+          {
+            "node": "Build Selected Slack Cards",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Error Run_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Selected Slack Cards": {
+      "main": [
+        [
+          {
+            "node": "IF Any Selected Stories?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Any Selected Stories?": {
+      "main": [
+        [
+          {
+            "node": "Post Slack Approval Card",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Converge Before Run_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post Slack Approval Card": {
+      "main": [
+        [
+          {
+            "node": "Prepare Slack OK Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Slack Error Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Slack OK Metadata": {
+      "main": [
+        [
+          {
+            "node": "Converge Slack Outcomes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Slack Error Metadata": {
+      "main": [
+        [
+          {
+            "node": "Converge Slack Outcomes",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Converge Slack Outcomes": {
+      "main": [
+        [
+          {
+            "node": "Update Stories Slack Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Stories Slack Metadata": {
+      "main": [
+        [
+          {
+            "node": "Converge Before Run_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Converge Before Run_Log": {
+      "main": [
+        [
+          {
+            "node": "Build Final Run_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Final Run_Log": {
+      "main": [
+        [
+          {
+            "node": "Append Final Run_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Error Run_Log": {
+      "main": [
+        [
+          {
+            "node": "Append Error Run_Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "RSS OpenAI News": {
+      "main": [
+        [
+          {
+            "node": "Merge All 7 Feeds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "RSS Google DeepMind": {
+      "main": [
+        [
+          {
+            "node": "Merge All 7 Feeds",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "RSS Hugging Face Blog": {
+      "main": [
+        [
+          {
+            "node": "Merge All 7 Feeds",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "RSS AWS ML Blog": {
+      "main": [
+        [
+          {
+            "node": "Merge All 7 Feeds",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "RSS NVIDIA Blog": {
+      "main": [
+        [
+          {
+            "node": "Merge All 7 Feeds",
+            "type": "main",
+            "index": 4
+          }
+        ]
+      ]
+    },
+    "RSS arXiv cs.AI": {
+      "main": [
+        [
+          {
+            "node": "Merge All 7 Feeds",
+            "type": "main",
+            "index": 5
+          }
+        ]
+      ]
+    },
+    "RSS Simon Willison": {
+      "main": [
+        [
+          {
+            "node": "Merge All 7 Feeds",
+            "type": "main",
+            "index": 6
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "trend-radar"
+    },
+    {
+      "name": "daily"
+    }
+  ]
+}

@@ -1,0 +1,1088 @@
+{
+  "name": "Scaler AI Trend Radar - Slack Approval Handler",
+  "nodes": [
+    {
+      "id": "sticky_b_overview",
+      "name": "Note: Idempotent Approval Flow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -340
+      ],
+      "parameters": {
+        "content": "### Slack Approval Handler\nReceives verified actions from `slack-gateway` at `/webhook/slack-approval`. Enforces pending-state & duplicate checks before updating Slack via `chat.update`.",
+        "width": 520,
+        "height": 140,
+        "color": 4
+      }
+    },
+    {
+      "id": "webhook_trigger",
+      "name": "Webhook: Slack Approval",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        -40,
+        0
+      ],
+      "webhookId": "scaler-ai-trend-radar-slack-approval",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "slack-approval",
+        "authentication": "none",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "validate_action",
+      "name": "Load Config & Validate Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const raw = $input.first().json || {};\nconst body = (raw.body && typeof raw.body === 'object') ? raw.body : raw;\nconst ALLOWED = { trend_radar_approve: 'approved', trend_radar_reject: 'rejected' };\n\nconst errors = [];\nconst actionId = typeof body.action_id === 'string' ? body.action_id.trim() : '';\nconst decision = typeof body.decision === 'string' ? body.decision.trim() : '';\nconst storyId = typeof body.story_id === 'string' ? body.story_id.trim() : '';\nconst runId = typeof body.run_id === 'string' ? body.run_id.trim() : '';\nconst reviewer = (body.reviewer && typeof body.reviewer === 'object') ? body.reviewer : {};\nconst reviewerId = typeof reviewer.id === 'string' ? reviewer.id.trim() : '';\nconst channelId = typeof body.channel_id === 'string' ? body.channel_id.trim() : '';\nconst messageTs = typeof body.message_ts === 'string' ? body.message_ts.trim() : '';\n\nif (!Object.prototype.hasOwnProperty.call(ALLOWED, actionId)) errors.push('unsupported_action_id');\nelse if (decision !== ALLOWED[actionId]) errors.push('decision_action_mismatch');\nif (!/^[a-f0-9]{64}$/.test(storyId)) errors.push('invalid_story_id');\nif (!/^[A-Za-z0-9._-]{4,128}$/.test(runId)) errors.push('invalid_run_id');\nif (!reviewerId || reviewerId.length < 2) errors.push('missing_reviewer_id');\nif (!channelId || channelId.length < 2) errors.push('missing_channel_id');\nif (!/^[0-9]+\\.[0-9]+$/.test(messageTs)) errors.push('invalid_message_ts');\n\nconst displayName = reviewer.name || reviewer.username || reviewerId;\nconst reviewerLabel = reviewerId ? ('<@' + reviewerId + '> (' + displayName + ')') : 'Unknown';\n\nreturn [{\n  json: {\n    valid: errors.length === 0,\n    error_message: errors.join(', '),\n    // Replace with the same Google Sheet ID used in Workflow A:\n    google_sheet_id: 'REPLACE_WITH_GOOGLE_SHEET_ID',\n    request_id: body.request_id || '',\n    action_id: actionId,\n    decision,\n    story_id: storyId,\n    run_id: runId,\n    reviewer_id: reviewerId,\n    reviewer_label: reviewerLabel,\n    channel_id: channelId,\n    message_ts: messageTs,\n    decision_at: new Date().toISOString(),\n  },\n}];"
+      }
+    },
+    {
+      "id": "if_action_valid",
+      "name": "IF Action Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cond_action_valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "respond_400",
+      "name": "Respond 400 Invalid Action",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        720,
+        260
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": false, \"error\": \"validation_error\", \"message\": $(\"Load Config & Validate Action\").first().json.error_message || \"Invalid action payload\" } }}",
+        "options": {
+          "responseCode": 400,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "lookup_story",
+      "name": "Lookup Story in Stories",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        720,
+        -40
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Load Config & Validate Action').first().json.google_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Stories"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "story_id",
+              "lookupValue": "={{ $('Load Config & Validate Action').first().json.story_id }}"
+            }
+          ]
+        },
+        "combineFilters": "AND",
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_GOOGLE_SHEETS_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "eval_story_state",
+      "name": "Evaluate Story State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const action = $('Load Config & Validate Action').first().json;\nconst rows = $input.all().map((i) => i.json).filter((r) => r && r.story_id === action.story_id);\nconst storyRow = rows.find((r) => r.run_id === action.run_id) || rows[0] || null;\nconst currentStatus = storyRow ? String(storyRow.approval_status || '').trim().toLowerCase() : '';\n\nreturn [{\n  json: {\n    story_found: Boolean(storyRow),\n    is_pending: currentStatus === 'pending',\n    current_status: currentStatus || 'not_found',\n    is_approve: action.decision === 'approved',\n    story_row: storyRow,\n    action,\n  },\n}];"
+      }
+    },
+    {
+      "id": "if_story_found",
+      "name": "IF Story Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1220,
+        -100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cond_story_found",
+              "leftValue": "={{ $json.story_found }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "respond_404",
+      "name": "Respond 404 Story Not Found",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1480,
+        140
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": false, \"error\": \"not_found\", \"message\": \"Story ID not found in Stories sheet\" } }}",
+        "options": {
+          "responseCode": 404,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "if_status_pending",
+      "name": "IF Status Is Pending?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1480,
+        -160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cond_status_pending",
+              "leftValue": "={{ $json.is_pending }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "respond_already_decided",
+      "name": "Respond 200 Already Decided",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1740,
+        120
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": true, \"idempotent\": true, \"status\": \"already_decided\", \"current_status\": $(\"Evaluate Story State\").first().json.current_status } }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "if_decision_approve",
+      "name": "IF Decision Is Approve?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1740,
+        -240
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cond_decision_approve",
+              "leftValue": "={{ $json.is_approve }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "check_approved_dup",
+      "name": "Check Approved_Content For Duplicate",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2000,
+        -340
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Load Config & Validate Action').first().json.google_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Approved_Content"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "story_id",
+              "lookupValue": "={{ $('Load Config & Validate Action').first().json.story_id }}"
+            }
+          ]
+        },
+        "combineFilters": "AND",
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_GOOGLE_SHEETS_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "if_not_already_approved",
+      "name": "IF Not In Approved_Content?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        2260,
+        -380
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cond_not_in_approved",
+              "leftValue": "={{ !$json.story_id }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "shape_approved_row",
+      "name": "Shape Approved_Content Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2520,
+        -440
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const state = $('Evaluate Story State').first().json;\nconst row = state.story_row || {};\nconst action = state.action;\nreturn [{\n  json: {\n    story_id: action.story_id,\n    run_id: row.run_id || action.run_id,\n    approved_at: action.decision_at,\n    approved_by: action.reviewer_label,\n    title: row.title || '',\n    source_name: row.source_name || '',\n    source_url: row.source_url || '',\n    topic_category: row.topic_category || '',\n    total_score: row.total_score || '',\n    why_scaler_should_post: row.why_scaler_should_post || '',\n    linkedin_hook: row.linkedin_hook || '',\n    instagram_caption: row.instagram_caption || '',\n    creative_idea: row.creative_idea || '',\n    approval_status: 'approved',\n  },\n}];"
+      }
+    },
+    {
+      "id": "append_approved_content",
+      "name": "Append to Approved_Content",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2760,
+        -440
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Load Config & Validate Action').first().json.google_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Approved_Content"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt",
+          "useAppend": true
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_GOOGLE_SHEETS_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "noop_after_approved_check",
+      "name": "Converge Approved_Content Write",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3000,
+        -380
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "prepare_stories_approved",
+      "name": "Prepare Stories Approved Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3240,
+        -380
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const action = $('Load Config & Validate Action').first().json;\nreturn [{\n  json: {\n    story_id: action.story_id,\n    approval_status: 'approved',\n    approved_by: action.reviewer_label,\n    decision_at: action.decision_at,\n  },\n}];"
+      }
+    },
+    {
+      "id": "update_stories_approved",
+      "name": "Update Stories Approved",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        3480,
+        -380
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Load Config & Validate Action').first().json.google_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Stories"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "story_id"
+          ],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_GOOGLE_SHEETS_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "prepare_stories_rejected",
+      "name": "Prepare Stories Rejection Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2520,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const action = $('Load Config & Validate Action').first().json;\nreturn [{\n  json: {\n    story_id: action.story_id,\n    approval_status: 'rejected',\n    approved_by: action.reviewer_label,\n    decision_at: action.decision_at,\n  },\n}];"
+      }
+    },
+    {
+      "id": "update_stories_rejected",
+      "name": "Update Stories Rejected",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2760,
+        -100
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Load Config & Validate Action').first().json.google_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Stories"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [
+            "story_id"
+          ],
+          "schema": []
+        },
+        "options": {
+          "cellFormat": "RAW",
+          "handlingExtraData": "ignoreIt"
+        }
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "CONFIGURE_GOOGLE_SHEETS_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "id": "noop_before_slack_update",
+      "name": "Converge Before Slack Update",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        3740,
+        -240
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "build_slack_update",
+      "name": "Build Slack Message Update",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3980,
+        -240
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const state = $('Evaluate Story State').first().json;\nconst row = state.story_row || {};\nconst action = state.action;\nconst statusLabel = action.decision === 'approved' ? 'APPROVED' : 'REJECTED';\nconst title = String(row.title || 'Scaler AI Trend Radar Story');\nconst truncTitle = title.length > 135 ? title.slice(0, 132) + '...' : title;\n\nconst blocks = [\n  { type: 'header', text: { type: 'plain_text', text: '[' + statusLabel + '] ' + truncTitle, emoji: false } },\n  {\n    type: 'section',\n    text: {\n      type: 'mrkdwn',\n      text: '*Decision:* ' + statusLabel + '\\n*Reviewed by:* ' + action.reviewer_label + '\\n*Decided at:* ' + action.decision_at + '\\n*Source:* ' + (row.source_name || '') + ' (' + (row.total_score || '') + '/100)\\n*Link:* <' + (row.source_url || '') + '|Original source>',\n    },\n  },\n  {\n    type: 'context',\n    elements: [{ type: 'mrkdwn', text: 'Run ID: `' + (row.run_id || action.run_id) + '`  |  Story ID: `' + action.story_id.slice(0, 12) + '...`' }],\n  },\n];\n\nreturn [{\n  json: {\n    slack_update_body: {\n      channel: action.channel_id || String(row.slack_channel_id || ''),\n      ts: action.message_ts || String(row.slack_message_ts || ''),\n      text: '[' + statusLabel + '] ' + title,\n      blocks,\n    },\n  },\n}];"
+      }
+    },
+    {
+      "id": "slack_chat_update",
+      "name": "Update Slack Card (chat.update)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        4220,
+        -240
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.update",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "slackApi",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.slack_update_body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "CONFIGURE_SLACK_API_CREDENTIAL",
+          "name": "Slack Bot API"
+        }
+      }
+    },
+    {
+      "id": "if_slack_update_ok",
+      "name": "IF Slack Update OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        4460,
+        -280
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "cond_slack_update_ok",
+              "leftValue": "={{ $json.ok === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      }
+    },
+    {
+      "id": "respond_200_success",
+      "name": "Respond 200 Decision Recorded",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        4720,
+        -340
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": true, \"story_id\": $(\"Load Config & Validate Action\").first().json.story_id, \"decision\": $(\"Load Config & Validate Action\").first().json.decision } }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "respond_502_error",
+      "name": "Respond 502 Upstream Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        3740,
+        320
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"ok\": false, \"error\": \"upstream_error\", \"message\": \"Google Sheets or Slack API update failed; decision not finalized in Slack.\" } }}",
+        "options": {
+          "responseCode": 502,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook: Slack Approval": {
+      "main": [
+        [
+          {
+            "node": "Load Config & Validate Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Config & Validate Action": {
+      "main": [
+        [
+          {
+            "node": "IF Action Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Action Valid?": {
+      "main": [
+        [
+          {
+            "node": "Lookup Story in Stories",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400 Invalid Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Story in Stories": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Story State",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Story State": {
+      "main": [
+        [
+          {
+            "node": "IF Story Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Story Found?": {
+      "main": [
+        [
+          {
+            "node": "IF Status Is Pending?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 404 Story Not Found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Status Is Pending?": {
+      "main": [
+        [
+          {
+            "node": "IF Decision Is Approve?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 200 Already Decided",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Decision Is Approve?": {
+      "main": [
+        [
+          {
+            "node": "Check Approved_Content For Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Stories Rejection Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Approved_Content For Duplicate": {
+      "main": [
+        [
+          {
+            "node": "IF Not In Approved_Content?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Not In Approved_Content?": {
+      "main": [
+        [
+          {
+            "node": "Shape Approved_Content Row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Converge Approved_Content Write",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape Approved_Content Row": {
+      "main": [
+        [
+          {
+            "node": "Append to Approved_Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append to Approved_Content": {
+      "main": [
+        [
+          {
+            "node": "Converge Approved_Content Write",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Converge Approved_Content Write": {
+      "main": [
+        [
+          {
+            "node": "Prepare Stories Approved Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Stories Approved Update": {
+      "main": [
+        [
+          {
+            "node": "Update Stories Approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Stories Approved": {
+      "main": [
+        [
+          {
+            "node": "Converge Before Slack Update",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Stories Rejection Update": {
+      "main": [
+        [
+          {
+            "node": "Update Stories Rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Stories Rejected": {
+      "main": [
+        [
+          {
+            "node": "Converge Before Slack Update",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Converge Before Slack Update": {
+      "main": [
+        [
+          {
+            "node": "Build Slack Message Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Slack Message Update": {
+      "main": [
+        [
+          {
+            "node": "Update Slack Card (chat.update)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Slack Card (chat.update)": {
+      "main": [
+        [
+          {
+            "node": "IF Slack Update OK?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Slack Update OK?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Decision Recorded",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 502 Upstream Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "saveExecutionProgress": true,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "active": false,
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "trend-radar"
+    },
+    {
+      "name": "slack-approval"
+    }
+  ]
+}
