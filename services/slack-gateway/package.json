@@ -1,0 +1,20 @@
+{
+  "name": "scaler-ai-trend-radar-slack-gateway",
+  "version": "1.0.0",
+  "description": "Lightweight TypeScript Slack interactivity verification and forwarding gateway for Scaler AI Trend Radar.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/src/index.js",
+    "test": "npm run build && node --test dist/tests/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "typescript": "^5.8.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
