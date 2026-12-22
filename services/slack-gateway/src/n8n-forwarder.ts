@@ -3,6 +3,8 @@ import type { ValidatedSlackAction } from "./payload-validator.js";
 
 export interface ForwardOptions {
   webhookUrl: string;
+  webhookSecret?: string;
+  webhookSecretHeader?: string;
   timeoutMs: number;
   maxRetries: number;
   retryBaseDelayMs: number;
@@ -45,12 +47,17 @@ export async function forwardToN8n(
     const timer = setTimeout(() => controller.abort(), options.timeoutMs);
 
     try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "X-Request-Id": payload.request_id,
+      };
+      if (options.webhookSecret) {
+        headers[options.webhookSecretHeader ?? "x-gateway-secret"] = options.webhookSecret;
+      }
+
       const response = await fetchFn(options.webhookUrl, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Request-Id": payload.request_id,
-        },
+        headers,
         body: JSON.stringify(payload),
         signal: controller.signal,
       });

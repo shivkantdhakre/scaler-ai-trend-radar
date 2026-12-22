@@ -68,7 +68,11 @@ flowchart TD
 
 ---
 
-## Local Setup
+## n8n Cloud + Vercel Serverless Deployment
+
+For **n8n Cloud** (where custom Node.js services cannot run inside n8n), deploy [services/slack-gateway](services/slack-gateway) to **Vercel Serverless Functions** (`src/index.ts` / `api/slack/actions.ts` + `api/health.ts` + `vercel.json`, using `@vercel/functions` `waitUntil(...)` so forwarding completes after returning `HTTP 200` within Slack's 3-second SLA) and authenticate the public n8n Cloud webhook with `headerAuth` (`x-gateway-secret`). See Section 0 of [docs/setup-guide.md](docs/setup-guide.md) for the exact step-by-step commands.
+
+## Local Setup (Optional Self-Hosted Docker)
 
 1. **Copy environment placeholders:**
    ```bash
@@ -127,7 +131,7 @@ Copy the generated `https://...` URL, append `/slack/actions` (e.g., `https://yo
 Run all locally executable tests, TypeScript checks, JSON/workflow validation, and RSS feed checks:
 
 ```bash
-# 1. Slack gateway typecheck and unit/HTTP tests (20 tests)
+# 1. Slack gateway typecheck and unit/HTTP tests (28 tests)
 cd services/slack-gateway
 npm install
 npm run typecheck

@@ -17,7 +17,9 @@ function makeConfig(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
   return {
     port: 0,
     slackSigningSecret: TEST_SECRET,
-    n8nApprovalWebhookUrl: "http://n8n.local:5678/webhook/slack-approval",
+    n8nApprovalWebhookUrl: "https://example.app.n8n.cloud/webhook/slack-approval",
+    n8nWebhookSecret: "test_gateway_secret_value_123456",
+    n8nWebhookSecretHeader: "x-gateway-secret",
     forwardTimeoutMs: 500,
     maxRetries: 2,
     retryBaseDelayMs: 1,
@@ -288,10 +290,169 @@ describe("gateway HTTP server and n8n forwarder", () => {
   });
 
   it("rejects non-numeric or zero timeout values in loadConfig", () => {
-    assert.throws(() => loadConfig({ SLACK_SIGNING_SECRET: "sec", PORT: "3001abc" }), /Invalid integer/);
     assert.throws(
-      () => loadConfig({ SLACK_SIGNING_SECRET: "sec", GATEWAY_FORWARD_TIMEOUT_MS: "0" }),
+      () =>
+        loadConfig({
+          SLACK_SIGNING_SECRET: "sec",
+          N8N_APPROVAL_WEBHOOK_URL: "https://example.app.n8n.cloud/webhook/slack-approval",
+          PORT: "3001abc",
+        }),
       /Invalid integer/
     );
+    assert.throws(
+      () =>
+        loadConfig({
+          SLACK_SIGNING_SECRET: "sec",
+          N8N_APPROVAL_WEBHOOK_URL: "https://example.app.n8n.cloud/webhook/slack-approval",
+          GATEWAY_FORWARD_TIMEOUT_MS: "0",
+        }),
+      /Invalid integer/
+    );
+  });
+
+  it("enforces HTTPS, non-local target, and gateway secret in production loadConfig", () => {
+    assert.throws(() => loadConfig({ SLACK_SIGNING_SECRET: "sec" }), /N8N_APPROVAL_WEBHOOK_URL must be configured/);
+    assert.throws(
+      () =>
+        loadConfig({
+          NODE_ENV: "production",
+          SLACK_SIGNING_SECRET: "sec",
+          N8N_APPROVAL_WEBHOOK_URL: "http://example.app.n8n.cloud/webhook/slack-approval",
+          GATEWAY_TO_N8N_SECRET: "s".repeat(24),
+        }),
+      /must use https/
+    );
+    assert.throws(
+      () =>
+        loadConfig({
+          NODE_ENV: "production",
+          SLACK_SIGNING_SECRET: "sec",
+          N8N_APPROVAL_WEBHOOK_URL: "https://localhost:5678/webhook/slack-approval",
+          GATEWAY_TO_N8N_SECRET: "s".repeat(24),
+        }),
+      /localhost or internal/
+    );
+    assert.throws(
+      () =>
+        loadConfig({
+          NODE_ENV: "production",
+          SLACK_SIGNING_SECRET: "sec",
+          N8N_APPROVAL_WEBHOOK_URL: "https://n8n/webhook/slack-approval",
+          GATEWAY_TO_N8N_SECRET: "s".repeat(24),
+        }),
+      /localhost or internal/
+    );
+    assert.throws(
+      () =>
+        loadConfig({
+          NODE_ENV: "production",
+          SLACK_SIGNING_SECRET: "sec",
+          N8N_APPROVAL_WEBHOOK_URL: "https://example.app.n8n.cloud/webhook/slack-approval",
+        }),
+      /GATEWAY_TO_N8N_SECRET/
+    );
+    const validProd = loadConfig({
+      NODE_ENV: "production",
+      SLACK_SIGNING_SECRET: "sec",
+      N8N_APPROVAL_WEBHOOK_URL: "https://example.app.n8n.cloud/webhook/slack-approval",
+      GATEWAY_TO_N8N_SECRET: "g".repeat(32),
+    });
+    assert.equal(validProd.n8nWebhookSecretHeader, "x-gateway-secret");
+    assert.equal(validProd.n8nWebhookSecret?.length, 32);
+  });
+
+  it("forwards custom gateway auth header and does not retry 401 or 422", async () => {
+    const sampleAction: ValidatedSlackAction = {
+      request_id: "req_auth_hdr_001",
+      action_id: "trend_radar_approve",
+      decision: "approved",
+      story_id: VALID_STORY_ID,
+      run_id: VALID_RUN_ID,
+      reviewer: { id: "U01", username: null, name: null },
+      channel_id: "C01",
+      message_ts: "1765860000.000100",
+      action_ts: null,
+      received_at: "2026-12-22T03:00:00.000Z",
+    };
+
+    let receivedHeader: string | undefined;
+    const okResult = await forwardToN8n(sampleAction, {
+      webhookUrl: "https://example.app.n8n.cloud/webhook/slack-approval",
+      webhookSecret: "test-shared-secret-value-1234",
+      webhookSecretHeader: "x-gateway-secret",
+      timeoutMs: 200,
+      maxRetries: 2,
+      retryBaseDelayMs: 1,
+      sleepImpl: async () => {},
+      fetchImpl: async (_url, init) => {
+        const hdrs = init?.headers as Record<string, string>;
+        receivedHeader = hdrs["x-gateway-secret"];
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      },
+    });
+    assert.equal(okResult.ok, true);
+    assert.equal(receivedHeader, "test-shared-secret-value-1234");
+
+    for (const status of [401, 422]) {
+      let attempts = 0;
+      const errResult = await forwardToN8n(sampleAction, {
+        webhookUrl: "https://example.app.n8n.cloud/webhook/slack-approval",
+        webhookSecret: "test-shared-secret-value-1234",
+        timeoutMs: 200,
+        maxRetries: 2,
+        retryBaseDelayMs: 1,
+        sleepImpl: async () => {},
+        fetchImpl: async () => {
+          attempts += 1;
+          return new Response("err", { status });
+        },
+      });
+      assert.equal(errResult.ok, false);
+      assert.equal(attempts, 1);
+      assert.equal(errResult.errorCategory, "upstream_4xx");
+    }
+  });
+
+  it("supports /api/health and /api/slack/actions aliases and registers scheduleBackground", async () => {
+    const now = 1765861000;
+    const scheduled: Promise<unknown>[] = [];
+    const { server, pendingForwards } = createGatewayServer({
+      config: makeConfig(),
+      logger: new StructuredLogger("error"),
+      nowSeconds: () => now,
+      scheduleBackground: (promise) => {
+        scheduled.push(promise);
+      },
+      fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      const healthResp = await fetch(`http://127.0.0.1:${port}/api/health`);
+      assert.equal(healthResp.status, 200);
+      const healthJson = (await healthResp.json()) as { webhook_auth_configured: boolean };
+      assert.equal(healthJson.webhook_auth_configured, true);
+
+      const rawBody = buildSignedBody("trend_radar_approve", "approved");
+      const sig = computeSlackSignature(TEST_SECRET, now, rawBody);
+      const actionResp = await fetch(`http://127.0.0.1:${port}/api/slack/actions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "X-Slack-Request-Timestamp": String(now),
+          "X-Slack-Signature": sig,
+        },
+        body: rawBody,
+      });
+      assert.equal(actionResp.status, 200);
+      assert.equal(scheduled.length, 1);
+      await Promise.allSettled(scheduled);
+      await Promise.allSettled(Array.from(pendingForwards));
+    } finally {
+      server.close();
+      await once(server, "close");
+    }
   });
 });

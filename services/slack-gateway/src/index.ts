@@ -1,3 +1,4 @@
+import { waitUntil } from "@vercel/functions";
 import { loadConfig } from "./config.js";
 import { StructuredLogger } from "./logger.js";
 import { createGatewayServer } from "./server.js";
@@ -5,7 +6,11 @@ import { createGatewayServer } from "./server.js";
 function main(): void {
   const config = loadConfig();
   const logger = new StructuredLogger(config.logLevel);
-  const { server, pendingForwards } = createGatewayServer({ config, logger });
+  const { server, pendingForwards } = createGatewayServer({
+    config,
+    logger,
+    scheduleBackground: process.env.VERCEL ? (promise) => waitUntil(promise) : undefined,
+  });
 
   server.listen(config.port, "0.0.0.0", () => {
     logger.info({

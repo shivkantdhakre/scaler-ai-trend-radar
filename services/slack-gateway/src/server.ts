@@ -12,6 +12,7 @@ export interface GatewayServerDependencies {
   fetchImpl?: typeof fetch;
   sleepImpl?: (ms: number) => Promise<void>;
   nowSeconds?: () => number;
+  scheduleBackground?: (promise: Promise<unknown>) => void;
   onForwardResult?: (result: ForwardResult, payload: ValidatedSlackAction) => void;
 }
 
@@ -70,7 +71,7 @@ export function createGatewayServer(deps: GatewayServerDependencies): {
       return;
     }
 
-    if (requestPath === "/health") {
+    if (requestPath === "/health" || requestPath === "/api/health") {
       if (method !== "GET") {
         sendJson(res, 405, { error: "method_not_allowed", message: "Use GET /health" });
         return;
@@ -80,11 +81,12 @@ export function createGatewayServer(deps: GatewayServerDependencies): {
         service: "slack-gateway",
         uptime_seconds: Math.floor((Date.now() - startedAtMs) / 1000),
         forward_target_configured: Boolean(deps.config.n8nApprovalWebhookUrl),
+        webhook_auth_configured: Boolean(deps.config.n8nWebhookSecret),
       });
       return;
     }
 
-    if (requestPath !== "/slack/actions") {
+    if (requestPath !== "/slack/actions" && requestPath !== "/api/slack/actions") {
       sendJson(res, 404, { error: "not_found", message: "Route not found" });
       return;
     }
@@ -169,14 +171,6 @@ export function createGatewayServer(deps: GatewayServerDependencies): {
 
     const validatedAction = parsed.data;
 
-    // Acknowledge Slack immediately with 200 OK before forwarding asynchronously to n8n.
-    res.writeHead(200, {
-      "X-Request-Id": requestId,
-      "Cache-Control": "no-store",
-      "Content-Length": "0",
-    });
-    res.end();
-
     logger.info({
       event: "slack_action_accepted",
       request_id: requestId,
@@ -189,6 +183,8 @@ export function createGatewayServer(deps: GatewayServerDependencies): {
 
     const forwardJob = forwardToN8n(validatedAction, {
       webhookUrl: deps.config.n8nApprovalWebhookUrl,
+      webhookSecret: deps.config.n8nWebhookSecret,
+      webhookSecretHeader: deps.config.n8nWebhookSecretHeader,
       timeoutMs: deps.config.forwardTimeoutMs,
       maxRetries: deps.config.maxRetries,
       retryBaseDelayMs: deps.config.retryBaseDelayMs,
@@ -216,6 +212,16 @@ export function createGatewayServer(deps: GatewayServerDependencies): {
       });
 
     pendingForwards.add(forwardJob);
+    // Register background work (e.g., Vercel waitUntil) before closing the HTTP response.
+    deps.scheduleBackground?.(forwardJob);
+
+    // Acknowledge Slack immediately with 200 OK while forwarding proceeds asynchronously.
+    res.writeHead(200, {
+      "X-Request-Id": requestId,
+      "Cache-Control": "no-store",
+      "Content-Length": "0",
+    });
+    res.end();
   });
 
   return { server, pendingForwards };

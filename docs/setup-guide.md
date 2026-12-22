@@ -1,6 +1,37 @@
 # Setup Guide — Scaler AI Trend Radar
 
-Follow these steps to provision Google Sheets, Gemini, Slack, and local Docker Compose. **No automated access to your Google or Slack accounts is performed by this repository.**
+Follow these steps to provision Google Sheets, Gemini, Slack, **n8n Cloud + Vercel Serverless** (recommended production setup), or optional local Docker Compose. **Never paste API keys, Slack tokens, or shared secrets into chat or commit them to Git.**
+
+---
+
+## 0. Production Deployment on n8n Cloud + Vercel Serverless (Recommended)
+
+Because **n8n Cloud** cannot host custom Node.js services and Slack requires raw-byte HMAC-SHA256 verification plus an `HTTP 200` acknowledgement within **3 seconds**:
+
+1. **n8n Cloud Credentials** (*Credentials → Add Credential*):
+   - **Google Sheets OAuth2 API** (`googleSheetsOAuth2Api`): sign in with Google (Editor access on `Scaler_AI_Trend_Radar`; no localhost callback URI needed on n8n Cloud).
+   - **Slack API** (`slackApi`): Bot User OAuth Token (`xoxb-...`) with `chat:write`, bot invited to the review channel.
+   - **Header Auth** (`httpHeaderAuth`) #1 — *Gemini API Key*: header name `x-goog-api-key`, value = your Gemini API key.
+   - **Header Auth** (`httpHeaderAuth`) #2 — *Slack Gateway Webhook Auth*: header name `x-gateway-secret`, value = a long random secret generated locally (must match `GATEWAY_TO_N8N_SECRET` on Vercel; rotate immediately if ever exposed).
+2. **Deploy `services/slack-gateway` to Vercel Functions**:
+   ```bash
+   cd services/slack-gateway
+   vercel login
+   vercel link
+   vercel env add SLACK_SIGNING_SECRET production
+   vercel env add N8N_APPROVAL_WEBHOOK_URL production   # https://<instance>.app.n8n.cloud/webhook/slack-approval
+   vercel env add GATEWAY_TO_N8N_SECRET production      # exact same value as Header Auth #2
+   vercel --prod
+   ```
+   Verify `GET https://<your-gateway>.vercel.app/health` returns `{"status":"ok",...}` with all `*_configured` flags `true`.
+   > Vercel Web Standard handlers (`api/slack/actions.ts`) read raw bytes before any JSON/form parsing and wrap forwarding inside `@vercel/functions`'s `waitUntil(...)` so the n8n Cloud call completes reliably after returning `HTTP 200` to Slack.
+3. **Configure Slack Interactivity**:
+   - In your Slack App → **Interactivity & Shortcuts**, set **Request URL** to `https://<your-gateway>.vercel.app/slack/actions`.
+   - Do **not** point Slack directly at an unauthenticated n8n Cloud webhook URL.
+4. **Workflows in n8n Cloud** (`Scaler AI Trend Radar` folder):
+   - Activate the **shared Error Workflow** (`Notify on Trend Radar workflow error`) first and link it as `settings.errorWorkflow` on both workflows.
+   - Bind all credentials and verify `Daily 08:30 IST Schedule` under workflow `timezone: "Asia/Kolkata"`.
+   - Activate **Slack Approval Handler** and **Daily Trend Radar** only after end-to-end tests pass.
 
 ---
 
@@ -59,6 +90,7 @@ run_id,run_started_at,run_finished_at,trigger_type,candidate_count_raw,candidate
 2. Edit `.env` and populate:
    - `N8N_ENCRYPTION_KEY`: generate a long random hex/base64 secret (do not change it later or saved credentials become unreadable).
    - `SLACK_SIGNING_SECRET`: paste your Slack Signing Secret.
+   - `GATEWAY_TO_N8N_SECRET`: generate a random shared secret (at least 16 characters; matches n8n `Header Auth` webhook credential if enabled).
 3. Start the containers:
    ```bash
    docker compose up -d --build

@@ -6,11 +6,11 @@ The system separates **daily batch editorial intelligence** (Workflow A in n8n) 
 
 ### Why separate the Slack gateway from n8n?
 
-Slack requires interactive `block_actions` webhooks to return `HTTP 200` within **3 seconds** and requires computing HMAC-SHA256 over the **exact raw request bytes** (`v0:{timestamp}:{rawBody}`) alongside a 5-minute replay check. Putting signature verification and synchronous Google Sheets reads/writes before responding in n8n risks hitting Slack's 3-second timeout.
+Slack requires interactive `block_actions` webhooks to return `HTTP 200` within **3 seconds** and requires computing HMAC-SHA256 over the **exact raw request bytes** (`v0:{timestamp}:{rawBody}`) alongside a 5-minute replay check. Putting signature verification and synchronous Google Sheets reads/writes before responding in n8n risks hitting Slack's 3-second timeout, and **n8n Cloud cannot host custom Node.js services**.
 
 Instead:
-1. `services/slack-gateway` reads raw bytes, checks `X-Slack-Request-Timestamp` and `X-Slack-Signature` using `crypto.timingSafeEqual`, parses/validates the `payload` JSON, returns `HTTP 200` immediately, and asynchronously forwards the normalized JSON to `http://n8n:5678/webhook/slack-approval` with bounded retries.
-2. `workflows/slack-approval-handler.json` handles business state, idempotency, Google Sheets persistence, and `chat.update` cleanly without racing Slack's 3-second clock.
+1. `services/slack-gateway` (deployed on **Vercel Serverless Functions** via `src/index.ts` / `api/slack/actions.ts` for n8n Cloud, or standalone Node.js in Docker Compose for self-hosted) reads raw bytes, checks `X-Slack-Request-Timestamp` and `X-Slack-Signature` using `crypto.timingSafeEqual`, parses/validates the `payload` JSON, returns `HTTP 200` immediately, and asynchronously forwards the normalized JSON using **`waitUntil(...)`** with bounded retries and an **`x-gateway-secret`** header (`GATEWAY_TO_N8N_SECRET`).
+2. `workflows/slack-approval-handler.json` authenticates inbound requests with **`headerAuth`** (required on public n8n Cloud webhooks), handles business state, idempotency, Google Sheets persistence, retry-safe Slack card syncing (if Sheets succeeded before a transient `chat.update` failure), distinguishes non-retryable Slack errors (`422`) from retryable upstream errors (`502`), and runs a shared **Error Trigger** workflow for unhandled production failures.
 
 ---
 
@@ -48,7 +48,11 @@ approved / rejected -> terminal states (subsequent clicks return HTTP 200 idempo
 
 ## 4. Network & Security Boundaries
 
-- `n8n` editor port `5678` is bound strictly to `127.0.0.1:5678`.
-- `slack-gateway` calls `http://n8n:5678/webhook/slack-approval` over the private Docker bridge network `trend_radar_net`.
-- Only `slack-gateway` (`127.0.0.1:3001`) should be exposed via an HTTPS tunnel when testing live Slack buttons.
-- Secrets (`GEMINI_API_KEY`, `SLACK_BOT_TOKEN`, Google OAuth tokens) stay inside n8n's encrypted database (`N8N_ENCRYPTION_KEY`) and `.env`, never in workflow JSON or Git.
+- **n8n Cloud deployment (recommended):**
+  - Production webhook `https://<instance>.app.n8n.cloud/webhook/slack-approval` enforces `authentication: "headerAuth"` (`x-gateway-secret`), blocking unauthenticated callers from bypassing the Slack gateway.
+  - `services/slack-gateway` runs on Vercel Serverless Functions (`api/slack/actions.ts`, `api/health.ts`, `maxDuration: 60`), requiring HTTPS non-local `N8N_APPROVAL_WEBHOOK_URL` and `GATEWAY_TO_N8N_SECRET` in production (`NODE_ENV=production` or `VERCEL=1`).
+- **Self-hosted Docker Compose deployment (optional local mode):**
+  - `n8n` editor port `5678` is bound strictly to `127.0.0.1:5678`.
+  - `slack-gateway` requires explicit `N8N_APPROVAL_WEBHOOK_URL` (set `ALLOW_INSECURE_N8N_URL=true` if forwarding to `http://n8n:5678/webhook/slack-approval` over the private Docker bridge network `trend_radar_net`).
+  - Only `slack-gateway` (`127.0.0.1:3001`) should be exposed via an HTTPS tunnel when testing live Slack buttons.
+- Secrets (`GEMINI_API_KEY`, `SLACK_BOT_TOKEN`, Google OAuth tokens, `GATEWAY_TO_N8N_SECRET`, `SLACK_SIGNING_SECRET`) stay inside n8n Credentials and serverless environment variables, never in workflow JSON or Git.
