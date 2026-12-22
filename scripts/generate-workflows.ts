@@ -768,44 +768,61 @@ if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
   if (!agg) errors.push('missing_aggregate_summary');
 
   if (evals && sel && agg) {
-    if (evals.length !== submitted.length) errors.push('evaluation_count_mismatch');
-    if (sel.length > cfg.policy.selection.max_selected_stories) errors.push('too_many_selected');
+    if (evals.length !== submitted.length) errors.push('evaluation_count_mismatch:expected=' + submitted.length + ',got=' + evals.length);
+    if (sel.length > cfg.policy.selection.max_selected_stories) errors.push('too_many_selected:max=' + cfg.policy.selection.max_selected_stories + ',got=' + sel.length);
     const seen = new Set();
     const evalMap = new Map();
+    const scoreAdjustments = [];
     let selCount = 0;
     let rejCount = 0;
 
-    for (const ev of evals) {
+    for (let i = 0; i < evals.length; i++) {
+      const ev = evals[i];
       if (!ev || typeof ev !== 'object' || !submittedMap.has(ev.story_id) || seen.has(ev.story_id)) {
-        errors.push('unknown_or_duplicate_story_id:' + String(ev && ev.story_id));
+        errors.push('unknown_or_duplicate_story_id:eval[' + i + ']=' + String(ev && ev.story_id));
         continue;
       }
       seen.add(ev.story_id);
       evalMap.set(ev.story_id, ev);
-      const sb = ev.score_breakdown || {};
+      const sb = ev.score_breakdown && typeof ev.score_breakdown === 'object' ? ev.score_breakdown : null;
       let sum = 0;
-      for (const [k, max] of Object.entries(rubricMax)) {
-        if (!Number.isInteger(sb[k]) || sb[k] < 0 || sb[k] > max) errors.push('invalid_score_component:' + k);
-        else sum += sb[k];
+      let allComponentsValid = Boolean(sb);
+      if (!sb) {
+        errors.push('missing_score_breakdown:eval[' + i + '](' + ev.story_id + ')');
+      } else {
+        for (const [k, max] of Object.entries(rubricMax)) {
+          if (!Number.isInteger(sb[k]) || sb[k] < 0 || sb[k] > max) {
+            allComponentsValid = false;
+            errors.push('invalid_score_component:eval[' + i + '](' + ev.story_id + ').' + k + '=' + String(sb[k]) + '(expected integer 0..' + max + ')');
+          } else {
+            sum += sb[k];
+          }
+        }
       }
-      if (!Number.isInteger(ev.total_score) || ev.total_score < 0 || ev.total_score > 100) errors.push('invalid_total_score');
-      else if (Math.abs(sum - ev.total_score) > (cfg.rubric.score_sum_tolerance || 0)) errors.push('score_sum_mismatch');
-      if (typeof ev.topic_category !== 'string' || !VALID_TOPICS.has(ev.topic_category)) errors.push('invalid_topic_category:' + String(ev.topic_category));
-      if (typeof ev.audience_relevance_reason !== 'string' || !ev.audience_relevance_reason.trim()) errors.push('missing_audience_relevance_reason');
-      if (typeof ev.technical_significance !== 'string' || !ev.technical_significance.trim()) errors.push('missing_technical_significance');
-      if (typeof ev.evidence_limitations !== 'string' || !ev.evidence_limitations.trim()) errors.push('missing_evidence_limitations');
-      if (typeof ev.published_at !== 'string' || !ev.published_at.trim()) errors.push('missing_published_at');
+      if (allComponentsValid) {
+        if (ev.total_score !== sum) {
+          scoreAdjustments.push({ story_id: ev.story_id, model_total_score: ev.total_score, recomputed_total_score: sum });
+          ev.total_score = sum;
+        }
+      } else if (!Number.isInteger(ev.total_score) || ev.total_score < 0 || ev.total_score > 100) {
+        errors.push('invalid_total_score:eval[' + i + '](' + ev.story_id + ')=' + String(ev.total_score));
+      }
+      if (typeof ev.topic_category !== 'string' || !VALID_TOPICS.has(ev.topic_category)) errors.push('invalid_topic_category:eval[' + i + '](' + ev.story_id + ')=' + String(ev.topic_category));
+      if (typeof ev.audience_relevance_reason !== 'string' || !ev.audience_relevance_reason.trim()) errors.push('missing_audience_relevance_reason:eval[' + i + '](' + ev.story_id + ')');
+      if (typeof ev.technical_significance !== 'string' || !ev.technical_significance.trim()) errors.push('missing_technical_significance:eval[' + i + '](' + ev.story_id + ')');
+      if (typeof ev.evidence_limitations !== 'string' || !ev.evidence_limitations.trim()) errors.push('missing_evidence_limitations:eval[' + i + '](' + ev.story_id + ')');
+      if (typeof ev.published_at !== 'string' || !ev.published_at.trim()) errors.push('missing_published_at:eval[' + i + '](' + ev.story_id + ')');
 
       if (ev.decision === 'selected') {
         selCount += 1;
-        if (ev.total_score < cfg.policy.selection.min_selection_score) errors.push('score_below_threshold:' + ev.story_id);
-        if (HARD_EXCLUDED.has(ev.topic_category)) errors.push('excluded_topic_selected:' + ev.story_id);
-        if (!ev.selection_reason || !String(ev.selection_reason).trim()) errors.push('missing_selection_reason');
+        if (ev.total_score < cfg.policy.selection.min_selection_score) errors.push('score_below_threshold:eval[' + i + '](' + ev.story_id + '):recomputed=' + ev.total_score + '<' + cfg.policy.selection.min_selection_score);
+        if (HARD_EXCLUDED.has(ev.topic_category)) errors.push('excluded_topic_selected:eval[' + i + '](' + ev.story_id + '):' + ev.topic_category);
+        if (!ev.selection_reason || !String(ev.selection_reason).trim()) errors.push('missing_selection_reason:eval[' + i + '](' + ev.story_id + ')');
       } else if (ev.decision === 'rejected') {
         rejCount += 1;
-        if (!ev.rejection_reason || !String(ev.rejection_reason).trim()) errors.push('missing_rejection_reason');
+        if (!ev.rejection_reason || !String(ev.rejection_reason).trim()) errors.push('missing_rejection_reason:eval[' + i + '](' + ev.story_id + ')');
       } else {
-        errors.push('invalid_decision');
+        errors.push('invalid_decision:eval[' + i + '](' + ev.story_id + ')=' + String(ev.decision));
       }
     }
 
@@ -814,30 +831,34 @@ if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
     }
 
     const seenSel = new Set();
-    for (const item of sel) {
+    for (let j = 0; j < sel.length; j++) {
+      const item = sel[j];
       if (!item || !submittedMap.has(item.story_id) || seenSel.has(item.story_id)) {
-        errors.push('invalid_selected_story_id');
+        errors.push('invalid_selected_story_id:selected[' + j + ']=' + String(item && item.story_id));
         continue;
       }
       seenSel.add(item.story_id);
       const ev = evalMap.get(item.story_id);
-      if (!ev || ev.decision !== 'selected') errors.push('selection_decision_mismatch');
+      if (!ev || ev.decision !== 'selected') errors.push('selection_decision_mismatch:selected[' + j + '](' + item.story_id + ')');
       const cand = submittedMap.get(item.story_id);
-      if (!item.source_url || (item.source_url !== cand.canonical_url && item.source_url !== cand.url)) errors.push('invalid_or_mismatched_source_url');
+      if (!item.source_url || (item.source_url !== cand.canonical_url && item.source_url !== cand.url)) errors.push('invalid_or_mismatched_source_url:selected[' + j + '](' + item.story_id + '):got=' + String(item.source_url) + ',expected=' + cand.canonical_url);
       for (const f of ['short_summary', 'why_scaler_should_post', 'linkedin_hook', 'instagram_caption', 'creative_idea']) {
-        if (!item[f] || !String(item[f]).trim()) errors.push('empty_field:' + f);
+        if (!item[f] || !String(item[f]).trim()) errors.push('empty_field:selected[' + j + '](' + item.story_id + ').' + f);
       }
     }
 
-    if (sel.length !== selCount) errors.push('selected_count_mismatch');
+    if (sel.length !== selCount) errors.push('selected_count_mismatch:selected_stories=' + sel.length + ',evaluations_selected=' + selCount);
     if (agg.total_candidates !== submitted.length || agg.selected_count !== selCount || agg.rejected_count !== rejCount) {
-      errors.push('aggregate_summary_mismatch');
+      errors.push('aggregate_summary_mismatch:got=' + JSON.stringify(agg) + ',expected=' + JSON.stringify({ total_candidates: submitted.length, selected_count: selCount, rejected_count: rejCount }));
     }
+    parsed.__score_adjustments = scoreAdjustments;
   }
 } else if (errors.length === 0) {
   errors.push('invalid_root_object');
 }
 
+const scoreAdjustmentsOut = parsed && Array.isArray(parsed.__score_adjustments) ? parsed.__score_adjustments : [];
+if (parsed && '__score_adjustments' in parsed) delete parsed.__score_adjustments;
 const valid = errors.length === 0;
 const repairGenConfig = {
   temperature: 0.1,
@@ -850,7 +871,7 @@ const repairGenConfig = {
 if (usedFallbackModel) {
   repairGenConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
 }
-const repairRequestBody = !valid ? {
+const repairRequestBody = ${isRepairAttempt ? "null" : `!valid ? {
   system_instruction: { parts: [{ text: cfg.system_prompt }] },
   contents: [{
     role: 'user',
@@ -859,12 +880,13 @@ const repairRequestBody = !valid ? {
     }],
   }],
   generationConfig: repairGenConfig,
-} : null;
+} : null`};
 
 return [{
   json: {
     valid,
     validation_errors: errors,
+    score_adjustments: scoreAdjustmentsOut,
     parsed,
     model_id: resolvedModelId,
     model_endpoint: resolvedModelEndpoint,

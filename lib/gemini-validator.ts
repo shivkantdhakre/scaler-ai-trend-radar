@@ -32,9 +32,16 @@ const HARD_EXCLUDED_CATEGORIES = new Set([
   "insufficient_evidence",
 ]);
 
+export interface ScoreAdjustment {
+  story_id: string;
+  model_total_score: unknown;
+  recomputed_total_score: number;
+}
+
 export interface ValidationResult {
   valid: boolean;
   errors: string[];
+  score_adjustments?: ScoreAdjustment[];
   parsed?: GeminiEvaluationResponse;
 }
 
@@ -112,6 +119,7 @@ export function validateGeminiResponse(
   const seenEvalIds = new Set<string>();
   const selectedEvalIds = new Set<string>();
   const evalById = new Map<string, Record<string, unknown>>();
+  const scoreAdjustments: ScoreAdjustment[] = [];
   let evalSelectedCount = 0;
   let evalRejectedCount = 0;
 
@@ -136,52 +144,59 @@ export function validateGeminiResponse(
     evalById.set(storyId, ev);
 
     if (ev.decision !== "selected" && ev.decision !== "rejected") {
-      errors.push(`invalid_decision: evaluations[${i}].decision must be 'selected' or 'rejected'`);
+      errors.push(`invalid_decision: evaluations[${i}](${storyId}).decision must be 'selected' or 'rejected' (got '${String(ev.decision)}')`);
     }
 
     if (!isRecord(ev.score_breakdown)) {
-      errors.push(`missing_score_breakdown: evaluations[${i}]`);
+      errors.push(`missing_score_breakdown: evaluations[${i}](${storyId})`);
     } else {
       let sum = 0;
+      let allComponentsValid = true;
       for (const [key, maxScore] of rubricMaxByKey.entries()) {
         const val = ev.score_breakdown[key];
         if (typeof val !== "number" || !Number.isInteger(val) || val < 0 || val > maxScore) {
+          allComponentsValid = false;
           errors.push(
-            `invalid_score_component: evaluations[${i}].score_breakdown.${key} must be integer 0..${maxScore}`
+            `invalid_score_component: evaluations[${i}](${storyId}).score_breakdown.${key}=${String(val)} (expected integer 0..${maxScore})`
           );
         } else {
           sum += val;
         }
       }
 
-      if (
+      if (allComponentsValid) {
+        if (ev.total_score !== sum) {
+          scoreAdjustments.push({
+            story_id: storyId,
+            model_total_score: ev.total_score,
+            recomputed_total_score: sum,
+          });
+          ev.total_score = sum;
+        }
+      } else if (
         typeof ev.total_score !== "number" ||
         !Number.isInteger(ev.total_score) ||
         ev.total_score < 0 ||
         ev.total_score > rubric.total_max_score
       ) {
-        errors.push(`invalid_total_score: evaluations[${i}].total_score must be integer 0..100`);
-      } else if (Math.abs(sum - ev.total_score) > rubric.score_sum_tolerance) {
-        errors.push(
-          `score_sum_mismatch: evaluations[${i}] breakdown sum (${sum}) != total_score (${ev.total_score})`
-        );
+        errors.push(`invalid_total_score: evaluations[${i}](${storyId}).total_score must be integer 0..${rubric.total_max_score}`);
       }
     }
 
     if (!isNonEmptyString(ev.topic_category) || !VALID_TOPIC_CATEGORIES.has(ev.topic_category)) {
-      errors.push(`invalid_topic_category: evaluations[${i}]`);
+      errors.push(`invalid_topic_category: evaluations[${i}](${storyId})='${String(ev.topic_category)}'`);
     }
     if (!isNonEmptyString(ev.audience_relevance_reason)) {
-      errors.push(`missing_audience_relevance_reason: evaluations[${i}]`);
+      errors.push(`missing_audience_relevance_reason: evaluations[${i}](${storyId})`);
     }
     if (!isNonEmptyString(ev.technical_significance)) {
-      errors.push(`missing_technical_significance: evaluations[${i}]`);
+      errors.push(`missing_technical_significance: evaluations[${i}](${storyId})`);
     }
     if (!isNonEmptyString(ev.evidence_limitations)) {
-      errors.push(`missing_evidence_limitations: evaluations[${i}]`);
+      errors.push(`missing_evidence_limitations: evaluations[${i}](${storyId})`);
     }
     if (!isNonEmptyString(ev.published_at)) {
-      errors.push(`missing_published_at: evaluations[${i}]`);
+      errors.push(`missing_published_at: evaluations[${i}](${storyId})`);
     }
 
     if (ev.decision === "selected") {
@@ -190,21 +205,21 @@ export function validateGeminiResponse(
 
       if (typeof ev.total_score === "number" && ev.total_score < policy.selection.min_selection_score) {
         errors.push(
-          `score_below_threshold: story '${storyId}' selected with total_score ${ev.total_score} < ${policy.selection.min_selection_score}`
+          `score_below_threshold: evaluations[${i}](${storyId}) selected with recomputed total_score ${ev.total_score} < ${policy.selection.min_selection_score}`
         );
       }
       if (isNonEmptyString(ev.topic_category) && HARD_EXCLUDED_CATEGORIES.has(ev.topic_category)) {
         errors.push(
-          `excluded_topic_selected: story '${storyId}' cannot be selected with topic_category '${ev.topic_category}'`
+          `excluded_topic_selected: evaluations[${i}](${storyId}) cannot be selected with topic_category '${ev.topic_category}'`
         );
       }
       if (!isNonEmptyString(ev.selection_reason)) {
-        errors.push(`missing_selection_reason: selected story '${storyId}' must have selection_reason`);
+        errors.push(`missing_selection_reason: evaluations[${i}](${storyId}) selected story must have selection_reason`);
       }
     } else if (ev.decision === "rejected") {
       evalRejectedCount += 1;
       if (!isNonEmptyString(ev.rejection_reason)) {
-        errors.push(`missing_rejection_reason: rejected story '${storyId}' must have rejection_reason`);
+        errors.push(`missing_rejection_reason: evaluations[${i}](${storyId}) rejected story must have rejection_reason`);
       }
     }
   }
@@ -280,12 +295,13 @@ export function validateGeminiResponse(
   }
 
   if (errors.length > 0) {
-    return { valid: false, errors };
+    return { valid: false, errors, score_adjustments: scoreAdjustments };
   }
 
   return {
     valid: true,
     errors: [],
+    score_adjustments: scoreAdjustments,
     parsed: data as unknown as GeminiEvaluationResponse,
   };
 }

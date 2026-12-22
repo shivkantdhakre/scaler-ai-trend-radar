@@ -333,6 +333,47 @@ describe("n8n workflow embedded JavaScript execution against fixtures", () => {
     );
     assert.equal(fallbackRunLog[0].json.model_id, "gemini-3.1-flash-lite");
     assert.equal(fallbackRunLog[0].json.estimated_cost_usd, 0.00332);
+
+    // Verify deterministic total_score recomputation (fixes off-by-10 LLM arithmetic slips on rejected stories)
+    const mathTypoGemini = JSON.parse(JSON.stringify(hydratedGemini)) as typeof validGeminiFixture.response;
+    const rejIdx = mathTypoGemini.evaluations.findIndex((e) => e.decision === "rejected");
+    const rejSb = mathTypoGemini.evaluations[rejIdx].score_breakdown as Record<string, number>;
+    const expectedRejSum = Object.values(rejSb).reduce((acc, v) => acc + v, 0);
+    mathTypoGemini.evaluations[rejIdx].total_score = expectedRejSum + 10;
+    const mathTypoValidated = runCodeNode(
+      dailyWorkflow,
+      "Validate Gemini Response",
+      [{ json: { usageMetadata: validGeminiFixture.usageMetadata, candidates: [{ content: { parts: [{ text: JSON.stringify(mathTypoGemini) }] } }] } }],
+      outputs
+    );
+    assert.equal(mathTypoValidated[0].json.valid, true);
+    const adj = mathTypoValidated[0].json.score_adjustments as Array<{ story_id: string; model_total_score: number; recomputed_total_score: number }>;
+    assert.equal(adj.length, 1);
+    assert.equal(adj[0].model_total_score, expectedRejSum + 10);
+    assert.equal(adj[0].recomputed_total_score, expectedRejSum);
+    assert.equal((mathTypoValidated[0].json.parsed as typeof validGeminiFixture.response).evaluations[rejIdx].total_score, expectedRejSum);
+
+    // Verify repair prompt includes exact eval index, story_id, and recomputed score when selected story falls below 70
+    const badSelGemini = JSON.parse(JSON.stringify(hydratedGemini)) as typeof validGeminiFixture.response;
+    const selIdx = badSelGemini.evaluations.findIndex((e) => e.decision === "selected");
+    const badSelId = String(badSelGemini.evaluations[selIdx].story_id);
+    badSelGemini.evaluations[selIdx].score_breakdown = {
+      audience_relevance: 15,
+      practical_technical_usefulness: 15,
+      novelty_significance: 10,
+      source_credibility: 10,
+      freshness: 5,
+    };
+    badSelGemini.evaluations[selIdx].total_score = 75;
+    const badSelValidated = runCodeNode(
+      dailyWorkflow,
+      "Validate Gemini Response",
+      [{ json: { usageMetadata: validGeminiFixture.usageMetadata, candidates: [{ content: { parts: [{ text: JSON.stringify(badSelGemini) }] } }] } }],
+      outputs
+    );
+    assert.equal(badSelValidated[0].json.valid, false);
+    const errs = badSelValidated[0].json.validation_errors as string[];
+    assert.ok(errs.some((e) => e.includes(`eval[${selIdx}](${badSelId})`) && e.includes("recomputed=55<70")));
   });
 
   it("executes Workflow B Code nodes cleanly for approve, reject, and idempotent updates", () => {

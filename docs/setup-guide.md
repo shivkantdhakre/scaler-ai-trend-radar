@@ -14,6 +14,7 @@ Because **n8n Cloud** cannot host custom Node.js services and Slack requires raw
    - **Header Auth** (`httpHeaderAuth`) #1 — *Gemini API Key*: header name `x-goog-api-key`, value = your Gemini API key.
    - **Header Auth** (`httpHeaderAuth`) #2 — *Slack Gateway Webhook Auth*: header name `x-gateway-secret`, value = a long random secret generated locally (must match `GATEWAY_TO_N8N_SECRET` on Vercel; rotate immediately if ever exposed).
 2. **Deploy `services/slack-gateway` to Vercel Functions**:
+   - In Vercel Project Settings → **General → Root Directory**, set **`services/slack-gateway`** (required for Git-triggered deploys from the monorepo so Vercel builds `services/slack-gateway/src/index.ts` instead of the repo root).
    ```bash
    cd services/slack-gateway
    vercel login
@@ -21,8 +22,8 @@ Because **n8n Cloud** cannot host custom Node.js services and Slack requires raw
    vercel env add SLACK_SIGNING_SECRET production
    vercel env add N8N_APPROVAL_WEBHOOK_URL production   # https://<instance>.app.n8n.cloud/webhook/slack-approval
    vercel env add GATEWAY_TO_N8N_SECRET production      # exact same value as Header Auth #2
-   vercel --prod
    ```
+   For Git-connected projects, push to `main` after setting **Root Directory** to `services/slack-gateway` (or run `vercel --prod` from the repo root).
    Verify `GET https://<your-gateway>.vercel.app/health` returns `{"status":"ok",...}` with all `*_configured` flags `true`.
    > Vercel Web Standard handlers (`api/slack/actions.ts`) read raw bytes before any JSON/form parsing and wrap forwarding inside `@vercel/functions`'s `waitUntil(...)` so the n8n Cloud call completes reliably after returning `HTTP 200` to Slack.
 3. **Configure Slack Interactivity**:

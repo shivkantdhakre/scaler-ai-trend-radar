@@ -144,13 +144,32 @@ describe("Gemini response validation, cost calculation, and Slack Block Kit buil
     assert.ok(res.errors.some((e) => e.startsWith("unknown_story_id")));
   });
 
-  it("rejects score total mismatch", () => {
+  it("recomputes total_score deterministically from valid breakdown integers and rejects selected stories below threshold", () => {
     const { byCase, candidates } = buildKeptCandidates();
     const payload = hydrateValidResponse(byCase);
+    const sb = payload.evaluations[0].score_breakdown as Record<string, number>;
+    const expectedSum = Object.values(sb).reduce((acc, v) => acc + v, 0);
     payload.evaluations[0].total_score = 99;
     const res = validateGeminiResponse(payload, candidates, policy, rubric);
-    assert.equal(res.valid, false);
-    assert.ok(res.errors.some((e) => e.startsWith("score_sum_mismatch")));
+    assert.equal(res.valid, true, `Expected deterministic recompute to pass: ${res.errors.join("; ")}`);
+    assert.equal(res.parsed?.evaluations[0].total_score, expectedSum);
+    assert.equal(res.score_adjustments?.length, 1);
+    assert.equal(res.score_adjustments?.[0].model_total_score, 99);
+    assert.equal(res.score_adjustments?.[0].recomputed_total_score, expectedSum);
+
+    // Selected story whose true breakdown sums below 70 must still fail even if model wrote total_score: 75
+    const belowPayload = hydrateValidResponse(byCase);
+    belowPayload.evaluations[0].score_breakdown = {
+      audience_relevance: 15,
+      practical_technical_usefulness: 15,
+      novelty_significance: 10,
+      source_credibility: 10,
+      freshness: 5,
+    };
+    belowPayload.evaluations[0].total_score = 75;
+    const belowRes = validateGeminiResponse(belowPayload, candidates, policy, rubric);
+    assert.equal(belowRes.valid, false);
+    assert.ok(belowRes.errors.some((e) => e.startsWith("score_below_threshold") && e.includes("55 < 70")));
   });
 
   it("rejects more than three selected stories", () => {
